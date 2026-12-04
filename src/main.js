@@ -1,5 +1,6 @@
 import { CONFIG } from './config.js';
 import { icon } from './icons.js';
+import { animateActionFeedback, animatePageChange } from './motion.js';
 import { mountLoginVerification } from './login-controller.js';
 import { renderEntryMedia } from './entry-media.js';
 import { renderEntryText } from './daily-report.js';
@@ -36,7 +37,8 @@ const app = document.querySelector('#app');
 const modalRoot = document.querySelector('#modal-root');
 const assistantRoot = document.querySelector('#assistant-root');
 const musicRoot = document.querySelector('#bgm-root');
-const scrollToPageTop = () => (document.body.classList.contains('has-bgm-layout') ? app : window).scrollTo({ top: 0 });
+const pageScrollRoot = () => document.body.classList.contains('has-bgm-layout') ? app : window;
+const scrollToPageTop = () => pageScrollRoot().scrollTo({ top: 0 });
 let provider, loginVerification, loginPhotos, loginCarousel, loginPhotoEditor, mediaViewer, profileEditor;
 let assistant, assistantIdentity, backgroundMusic, stopUsage;
 let pointsUi, pointsIdentity, stopCheckin;
@@ -53,6 +55,8 @@ let unmountEntryBody, unmountEntryUpload, unmountEntryEmoji, unmountTagOverflow,
 let unmountAnniversaryEditor;
 const expandedEntries = new Set();
 let feedTagsExpanded = false;
+let feedFiltersExpanded = false;
+let albumReturn = null;
 let adminActivity = { days: 30, pending: false };
 let calendarCursor = dayKey(new Date()).slice(0, 7), selectedDay = '';
 const route = () => location.hash.slice(1).split('?')[0] || 'timeline';
@@ -101,9 +105,12 @@ function syncFilterLocation() {
   else if (route() === 'stats') history.replaceState(null, '', statisticsHref(filters.month));
 }
 const navItems = [['timeline', 'book', '时光线'], ['album', 'photo', '我们的相册'], ['events', 'calendar', '重要时刻'], ['stats', 'chart', '时光统计']];
-function navLink([id, symbol, label]) {
+const mobileFeedRoutes = new Set(['events']);
+const mobileUsRoutes = new Set(['us', 'favorites', 'anniversaries', 'trash', 'admin', ...pointsRoutes]);
+function navLink([id, symbol, label], section = null) {
   const selected = id === 'points' ? memberPointsRoutes.has(route()) : route() === id;
-  return `<a href="#${id}" class="nav-link ${selected ? 'active' : ''}" ${selected ? 'aria-current="page"' : ''}>${icon(symbol)}<span>${esc(label)}</span></a>`;
+  const current = selected ? 'page' : section?.has(route()) ? 'location' : '';
+  return `<a href="#${id}" class="nav-link${current ? ' active' : ''}"${current ? ` aria-current="${current}"` : ''}>${icon(symbol)}<span>${esc(label)}</span></a>`;
 }
 const pointsNavLink = () => navLink(['points', 'gift', '积分&商城']);
 
@@ -167,11 +174,18 @@ function render() {
     selectedDay = '';
     restoreLinkedFilters();
     feedTagsExpanded = false;
+    feedFiltersExpanded = false;
+    albumReturn = null;
     expandedEntries.clear();
     adminActivity = { days: 30, pending: false };
     filterIdentity = identity;
   }
-  if (!identity) { delete app.dataset.scrollView; delete app.dataset.feedFilterKey; document.body.classList.remove('has-feed-layout'); }
+  if (!identity) {
+    delete app.dataset.scrollView;
+    delete app.dataset.feedFilterKey;
+    document.body.classList.remove('has-feed-layout');
+    animatePageChange(null);
+  }
   if (!state?.currentUser && (reconnectPending || reconnectError)) return renderReconnect(reconnectError);
   const feedView = isFeedView(route());
   document.body.classList.toggle('is-login', !state?.currentUser && CONFIG.mode !== 'demo');
@@ -203,9 +217,9 @@ function render() {
       <a class="wordmark" href="#timeline"><img src="./assets/mark.svg" alt="" width="43" height="43" /><span>朝夕<small>我们的记忆</small></span></a>
       ${pointsUi ? `<div class="points-desktop-bell">${pointsUi.renderBell()}</div>` : ''}
       <div class="space-label">${icon('lock')} ${esc(state.settings.spaceName || '两个人的小世界')}</div>
-      <nav>${navItems.map(navLink).join('')}</nav>
-      <div class="sidebar-group"><span class="group-label">好好收藏</span>${navLink(['favorites', 'bookmark', '我的收藏'])}${navLink(['anniversaries', 'heart', '纪念日'])}</div>
-      ${pointsUi && current.role === 'member' ? `<nav aria-label="积分与商城">${pointsNavLink()}</nav>` : ''}
+      <nav aria-label="回忆浏览">${navItems.map(item => navLink(item)).join('')}</nav>
+      <nav class="sidebar-group" aria-label="收藏与纪念日"><span class="group-label">留给我们的</span>${navLink(['favorites', 'bookmark', '我的收藏'])}${navLink(['anniversaries', 'heart', '纪念日'])}
+      ${pointsUi && current.role === 'member' ? pointsNavLink() : ''}</nav>
       <div class="sidebar-bottom">${navLink(['us', 'settings', '我们与设置'])}${navLink(['trash', 'trash', '回收站'])}${current.role === 'admin' ? navLink(['admin', 'shield', '管理小屋']) : ''}
       ${pointsUi && current.role === 'admin' ? navLink(['shop-admin', 'gift', '商城管理']) : ''}
       <div class="account-row">${accountProfile}${CONFIG.mode === 'demo' ? `<label class="switch-view" title="切换示例视角">${icon('down')}<span class="sr-only">切换示例视角</span><select id="user-switch">${state.users.map(u => `<option value="${esc(u.id)}" ${u.id === current.id ? 'selected' : ''}>${esc(u.name)}${u.role === 'admin' ? '（管理员）' : ''}</option>`).join('')}</select></label>` : `<button class="icon-button" data-action="logout" aria-label="退出登录">${icon('logout')}</button>`}</div>
@@ -223,9 +237,10 @@ function render() {
       <main id="main-content" class="canvas" tabindex="-1">${content}</main>
       <footer class="page-footer"><button class="text-button" data-action="updates">系统更新信息 <span>${esc(releaseHistory[0]?.version || '')}</span></button>${footerNotice}</footer>
     </div>
-    <nav class="mobile-nav" aria-label="手机导航">${[['timeline', 'book', '时光'], ['album', 'photo', '相册']].map(navLink).join('')}<button class="mobile-compose" data-action="new" aria-label="记录这一刻">${icon('plus')}</button>${[['stats', 'chart', '统计'], ['us', 'settings', '我们']].map(navLink).join('')}</nav>`;
+    <nav class="mobile-nav" aria-label="手机导航">${navLink(['timeline', 'book', '时光'], mobileFeedRoutes)}${navLink(['album', 'photo', '相册'])}<button class="mobile-compose" data-action="new" aria-label="记录这一刻">${icon('plus')}</button>${navLink(['stats', 'chart', '统计'])}${navLink(['us', 'settings', '我们'], mobileUsRoutes)}</nav>`;
   app.dataset.scrollView = scrollView;
   app.dataset.feedFilterKey = feedFilterKey;
+  animatePageChange(app.querySelector('#main-content'), scrollView, identity);
   unmountEntryPreviews = mountEntryPreviews(app, expandedEntries);
   for (const [selector, top] of scrollPositions) { const region = app.querySelector(selector); if (region) region.scrollTop = top; }
   if (active) { const el = document.getElementById(active); if (el) { el.focus({ preventScroll: true }); if (typeof selection === 'number' && el.setSelectionRange) el.setSelectionRange(selection, selection); } }
@@ -269,9 +284,13 @@ function renderView(stats) {
       const title = view === 'events' ? '那些重要的时刻' : view === 'favorites' ? '舍不得忘的小事' : '把日子，慢慢收藏。';
       const filterControls = renderFilters();
       const rows = filtered();
-      return `${heading(title, view === 'favorites' ? '你标记过的片段，都在这里。' : view === 'events' ? '第一次、纪念日，还有一起经历的每一个特别。' : `${dateLabel(new Date(), true)} · ${esc(state.settings.subtitle || '平凡的小事，也值得被记住。')}`)}
+      const narrower = selectedDay || filters.query || filters.tag || filters.mood !== 'all'
+        || filters.authorId !== 'all' || (view !== 'events' && filters.type !== 'all') || filters.month;
+      const subtitle = view === 'timeline' ? [dateLabel(new Date(), true), state.settings.subtitle && esc(state.settings.subtitle)].filter(Boolean).join(' · ') : '';
+      return `${heading(title, subtitle)}
+        ${view === 'timeline' ? renderMobileUpcoming() : ''}
         <div class="home-grid"><section class="feed-column" tabindex="0" aria-label="我们的时光线">
-        ${filterControls}<div class="feed-summary"><span>${selectedDay ? `${esc(selectedDay)} · ` : ''}共 ${rows.length} 条${view === 'favorites' ? '收藏' : '回忆'}</span>${selectedDay || filters.query || filters.tag || filters.mood !== 'all' || filters.authorId !== 'all' || filters.type !== 'all' || filters.month ? '<button class="text-button" data-action="clear-filters">清除筛选</button>' : '<span>按发生时间排列</span>'}</div>
+        ${filterControls}<div class="feed-summary"><span>共 ${rows.length} 条${view === 'favorites' ? '收藏' : '回忆'}</span>${narrower ? '<button class="text-button" data-action="clear-filters">清除筛选</button>' : '<span>按发生时间排列</span>'}</div>
         ${renderFeed(rows)}</section><aside class="right-rail" tabindex="0" aria-label="共同空间信息">${renderTogether(stats)}${renderCalendar()}${renderUpcoming()}</aside></div>`;
     }
   }
@@ -288,16 +307,26 @@ function renderFilters() {
   if (filters.authorId !== 'all' && !authors.some(person => person.id === filters.authorId)) filters.authorId = 'all';
   const orderedTags = filters.tag ? [filters.tag, ...tags.filter(tag => tag !== filters.tag)] : tags;
   const date = selectedDay || filters.month;
-  const dateText = date ? date.replaceAll('-', '/') : '全部日期';
-  return `<div class="filters"><div class="filter-row">
+  const dateText = selectedDay ? dateLabel(`${selectedDay}T12:00:00+08:00`, true)
+    : filters.month ? `${filters.month.slice(0, 4)} 年 ${Number(filters.month.slice(5))} 月` : '全部日期';
+  const secondaryScope = [filters.tag && `#${filters.tag}`, filters.authorId !== 'all' && user(filters.authorId).name,
+    filters.mood !== 'all' && moodNames[filters.mood]].filter(Boolean);
+  const scope = [date && dateText, ...secondaryScope, filters.query.trim() && `搜索：${filters.query.trim()}`].filter(Boolean);
+  return `<div class="filters feed-filters"><div class="filter-row">
     <div class="segmented" aria-label="记录类型">${[['all', '全部'], ['note', '随记'], ['event', '事件'], ['whisper', '悄悄话']].map(([id, label]) => `<button data-action="filter-type" data-value="${id}" aria-pressed="${type === id}" ${view === 'events' && id !== 'event' ? 'disabled' : ''}>${label}</button>`).join('')}</div>
+    <div id="feed-filter-options" class="feed-filter-options"${feedFiltersExpanded ? ' data-open' : ''}>
     ${tags.length ? `<div class="tag-filter-list" role="group" aria-label="按小标签筛选"><div id="feed-tag-items" class="feed-tag-items"><button id="filter-tag-all" class="tag-filter" data-action="filter-tag" data-value="" aria-pressed="${!filters.tag}">全部标签</button>${orderedTags.map(tag => `<button id="filter-tag-value-${esc(encodeURIComponent(tag))}" class="tag-filter" data-action="filter-tag" data-value="${esc(tag)}" aria-pressed="${filters.tag === tag}" title="#${esc(tag)}">#${esc(tag)}</button>`).join('')}</div><button type="button" class="feed-tag-toggle" aria-controls="feed-tag-items" aria-expanded="false" hidden>展开</button></div>` : ''}
     <div class="feed-selects">
       <label class="select-field"><span class="sr-only">按作者筛选</span><select id="filter-author" ${filters.authorId !== 'all' ? 'data-active' : ''}><option value="all">所有作者</option>${authors.map(u => `<option value="${esc(u.id)}" ${filters.authorId === u.id ? 'selected' : ''}>${esc(u.name)}</option>`).join('')}</select>${icon('down')}</label>
       <label class="select-field"><span class="sr-only">按心情筛选</span><select id="filter-mood" ${filters.mood !== 'all' ? 'data-active' : ''}><option value="all">所有心情</option>${Object.entries(moodNames).map(([id, label]) => `<option value="${id}" ${filters.mood === id ? 'selected' : ''}>${label}</option>`).join('')}</select>${icon('down')}</label>
+    </div></div>
+    <div class="feed-filter-actions">
       <button type="button" id="filter-feed-date" class="feed-date-trigger" data-action="open-feed-date"
-        aria-label="日期筛选，${esc(dateText)}" aria-haspopup="dialog" ${date ? 'data-active' : ''}>${icon('calendar')}<span>${esc(dateText)}</span></button>
-    </div></div></div>`;
+        aria-label="日期筛选，${esc(dateText)}" aria-haspopup="dialog" ${date ? 'data-active' : ''}>${icon('calendar')}<span class="full-date-label">${esc(dateText)}</span><span class="short-date-label">日期</span></button>
+      <button type="button" id="feed-filter-toggle" class="feed-filter-toggle" data-action="toggle-feed-filters" aria-controls="feed-filter-options"
+        aria-expanded="${feedFiltersExpanded}"${secondaryScope.length ? ` aria-label="更多筛选，已选 ${secondaryScope.length} 项"` : ''}>筛选${secondaryScope.length ? `<b class="num">${secondaryScope.length}</b>` : icon('down')}</button>
+    </div></div>
+    ${scope.length ? `<div class="feed-active-scope" id="feed-active-scope" tabindex="-1"><span>正在看</span>${scope.map(label => `<span class="filter-scope-chip">${esc(label)}</span>`).join('')}</div>` : ''}</div>`;
 }
 function renderFeed(rows, trash = false) {
   if (!rows.length) return `<div class="empty-state">${icon(trash ? 'restore' : 'book')}<h2>${trash ? '这里干干净净' : '这一页，留给新的回忆'}</h2><p>${trash ? '删除的记录会先来到这里。' : '换个筛选条件，或者写下今天的一件小事。'}</p>${!trash ? '<button class="secondary" data-action="new">写下第一笔</button>' : ''}</div>`;
@@ -346,6 +375,7 @@ function renderEntry(entry, trash = false) {
     data-id="${esc(entry.id)}" aria-pressed="${memory.confirmed}" title="${memory.hint}">${icon('star')}<span>${memory.label}</span></button>` : '';
   return `<article class="memory-card ${entry.type === 'event' ? 'event-card' : entry.type === 'whisper' ? 'whisper-card' : ''}">
     <div class="memory-meta">${avatar(author, true)}<div><strong>${esc(author.name)}</strong><time datetime="${esc(entry.occurredAt)}">${dateLabel(entry.occurredAt, false, true)}${entry.createdAt && dayKey(entry.createdAt) !== dayKey(entry.occurredAt) ? ' · 补记' : ''}</time></div><span class="entry-kind" ${entry.type === 'whisper' ? 'title="仅作者和管理员可见"' : ''}>${entry.type === 'event' ? `${icon('calendar')}事件` : entry.type === 'whisper' ? `${icon('lock')}悄悄话` : '随记'}</span>${canEdit(entry) && !trash ? `<button class="icon-button" data-action="edit" data-id="${esc(entry.id)}" aria-label="编辑${esc(entry.title || '这条回忆')}">${icon('edit')}</button>` : ''}</div>
+    ${entry.type === 'whisper' ? '<p class="entry-visibility-note">仅作者和管理员可见</p>' : ''}
     ${entry.title ? `<h2>${esc(entry.title)}</h2>` : ''}${entryPreviewMarkup(entry)}
     ${renderEntryMedia(entry, safeUrl)}
     ${entry.mood || entry.tags?.length ? `<div class="entry-tags">${entry.mood ? `<span class="mood-tag ${entry.mood}">${icon(moodIcons[entry.mood])}${moodNames[entry.mood] || '未填写'}</span>` : ''}${(entry.tags || []).map(tag => `<button class="tag" data-action="search-tag" data-value="${esc(tag)}"># ${esc(tag)}</button>`).join('')}</div>` : ''}
@@ -370,7 +400,23 @@ function upcoming() {
   const today = dayKey(new Date());
   return (state.settings.anniversaries || []).map(a => anniversaryInfo(a, today)).filter(a => a && !a.isPast).sort((a, b) => a.daysUntil - b.daysUntil);
 }
-function renderUpcoming() { return `<section class="upcoming-panel"><div class="rail-heading"><h2>下一个小期待</h2><a class="small-link" href="#anniversaries">查看全部</a></div>${upcoming().slice(0, 2).map(a => `<div class="upcoming-row"><div><strong>${esc(a.title)}</strong><small>${esc(a.nextDate || a.date)}</small></div><span>${a.isToday ? '就是今天' : `<b class="num">${a.daysUntil}</b> 天后`}</span></div>`).join('') || '<p class="muted">设置一个值得期待的日子吧。</p>'}</section>`; }
+function renderMobileUpcoming() {
+  const next = upcoming()[0];
+  if (!next) return '';
+  const date = next.nextDate || next.date;
+  return `<a class="mobile-upcoming" href="#anniversaries?day=${encodeURIComponent(date)}">${icon('calendar')}<span>${esc(next.title)}</span><small>${next.isToday ? '今天' : `${next.daysUntil} 天后`}</small>${icon('chevron')}</a>`;
+}
+function renderUpcoming() {
+  const rows = upcoming().slice(0, 2).map(a => {
+    const day = a.nextDate || a.date;
+    return `<a class="upcoming-row" href="#anniversaries?day=${encodeURIComponent(day)}"><div>
+      <strong>${esc(a.title)}</strong><small>${esc(day)}</small></div>
+      <span>${a.isToday ? '今天' : `<b class="num">${a.daysUntil}</b> 天后`}</span></a>`;
+  });
+  return `<section class="upcoming-panel"><div class="rail-heading"><h2>下一个小期待</h2>
+    <a class="small-link" href="#anniversaries">查看全部</a></div>
+    ${rows.join('') || '<a class="small-link" href="#us">设置纪念日</a>'}</section>`;
+}
 
 function renderAlbum() {
   const entries = filtered().filter(e => !e.deletedAt), allMedia = entries.flatMap(entry => entry.media.map((file, index) => ({ ...file, entry, index })));
@@ -380,7 +426,7 @@ function renderAlbum() {
     const title = file.entry.title || '日常的一帧', video = file.type === 'video';
     const actionLabel = file.unavailable ? '重新加载附件' : video ? '播放视频' : '查看照片';
     return `<div class="album-card">
-      <button type="button" class="album-item${file.unavailable ? ' is-unavailable' : ''}" data-action="${file.unavailable ? 'retry-media' : 'media'}" data-id="${esc(file.entry.id)}" data-index="${file.index}" aria-label="${actionLabel}：${esc(title)}，${dateLabel(file.entry.occurredAt, true)}，第 ${file.index + 1} 个附件">
+      <button type="button" id="album-media-${esc(file.entry.id)}-${file.index}" class="album-item${file.unavailable ? ' is-unavailable' : ''}" data-action="${file.unavailable ? 'retry-media' : 'media'}" data-id="${esc(file.entry.id)}" data-index="${file.index}" aria-label="${actionLabel}：${esc(title)}，${dateLabel(file.entry.occurredAt, true)}，第 ${file.index + 1} 个附件">
         <span class="album-image-wrap">${file.unavailable
           ? `<span class="media-unavailable">附件暂时无法加载<small>${esc(file.error || '检查网络后重试')}</small><span>点击重新加载</span></span>`
           : video ? `<video class="album-photo" src="${safeUrl(file.url)}" preload="metadata" muted playsinline></video><span class="album-video-mark">${icon('play')}<span>视频</span></span>`
@@ -390,23 +436,23 @@ function renderAlbum() {
       </button>
       <div class="album-caption">
         <div class="album-date-row"><time datetime="${esc(file.entry.occurredAt)}">${dateLabel(file.entry.occurredAt)}</time>${file.entry.media.length > 1 ? `<span class="album-position num" aria-hidden="true">${file.index + 1} / ${file.entry.media.length}</span>` : ''}</div>
-        <a class="album-source-link" href="#timeline?entry=${encodeURIComponent(file.entry.id)}" aria-label="查看原帖：${esc(title)}" title="${esc(title)}"><strong>${esc(title)}</strong><span class="album-source-action" aria-hidden="true">原帖${icon('arrow', 'album-caption-arrow')}</span></a>
+        <a id="album-post-${esc(file.entry.id)}-${file.index}" class="album-source-link" href="#timeline?entry=${encodeURIComponent(file.entry.id)}" aria-label="查看原帖：${esc(title)}" title="${esc(title)}"><strong>${esc(title)}</strong><span class="album-source-action" aria-hidden="true">原帖${icon('arrow', 'album-caption-arrow')}</span></a>
       </div>
     </div>`;
   }).join('');
-  return `${heading('光影里的我们', `${media.length} 个${filters.mediaType === 'video' ? '视频' : filters.mediaType === 'image' ? '照片' : '片段'}，把那天再看一遍。`)}<div class="album-toolbar album-collection-toolbar"><div class="segmented" aria-label="附件类型">${[['all', '全部'], ['image', '图片'], ['video', '视频']].map(([id, name]) => `<button data-action="filter-media" data-value="${id}" aria-pressed="${filters.mediaType === id}">${name}<span class="filter-count num">${counts[id]}</span></button>`).join('')}</div><label class="select-field">月份 <input id="filter-month" type="month" value="${esc(filters.month)}" /></label><button class="text-button" data-action="clear-filters">显示全部</button></div>${media.length ? `<div class="album-grid album-photo-wall">${items}</div>` : `<div class="empty-state"><h2>${allMedia.length ? '这个分类里还没有片段' : '照片会慢慢装满这里'}</h2><p>${allMedia.length ? '试试其他附件类型，或者记录一个新片段。' : '记录时选一张喜欢的照片或一段短视频吧。'}</p><button class="secondary" data-action="new">记录一个片段</button></div>`}`;
+  return `${heading('光影里的我们', `${media.length} 个${filters.mediaType === 'video' ? '视频' : filters.mediaType === 'image' ? '照片' : '片段'}`)}<div class="album-toolbar album-collection-toolbar"><div class="segmented" aria-label="附件类型">${[['all', '全部'], ['image', '图片'], ['video', '视频']].map(([id, name]) => `<button data-action="filter-media" data-value="${id}" aria-pressed="${filters.mediaType === id}">${name}<span class="filter-count num">${counts[id]}</span></button>`).join('')}</div><label class="select-field"><span class="sr-only">按月份筛选相册</span><input id="filter-month" type="month" value="${esc(filters.month)}" /></label>${filters.month || filters.mediaType !== 'all' ? '<button class="text-button" data-action="clear-filters">显示全部</button>' : ''}</div>${media.length ? `<div class="album-grid album-photo-wall">${items}</div>` : `<div class="empty-state"><h2>${allMedia.length ? '这个分类里还没有片段' : '照片会慢慢装满这里'}</h2><p>${allMedia.length ? '试试其他附件类型，或者记录一个新片段。' : '记录时选一张喜欢的照片或一段短视频吧。'}</p><button class="secondary" data-action="new">记录一个片段</button></div>`}`;
 }
 function renderStats() {
   const entries = visibleEntries(), members = state.users.filter(user => user.role === 'member').slice(0, 2);
   const rows = filterEntries(entries, { month: filters.month }), stats = computeStats(rows);
   const max = Math.max(1, ...stats.months.map(m => m.count)), filled = stats.moods.happy + stats.moods.neutral + stats.moods.sad;
   const monthlyMoods = month => ['happy', 'neutral', 'sad', 'unset'].map(mood => ({ mood, count: rows.filter(entry => !entry.deletedAt && dayKey(entry.occurredAt).startsWith(month) && (entry.mood || 'unset') === mood).length }));
-  return `${heading('时光有迹可循', '我们留下的，是认真生活的痕迹。', false)}<div class="stats-toolbar"><label class="select-field">统计月份 <input id="filter-month" type="month" value="${esc(filters.month)}" /></label><button class="text-button" data-action="clear-filters">全部时间</button></div>
+  return `<section class="stats-dashboard" data-ui>${heading('时光统计', '', false)}<div class="stats-toolbar"><label class="select-field">统计月份 <input id="filter-month" type="month" value="${esc(filters.month)}" /></label><button class="text-button" data-action="clear-filters">全部时间</button></div>
     <div class="stats-strip">${[['留下的回忆', stats.total, '条'], ['记录过的日子', stats.days, '天'], ['重要的事件', stats.events, '件'], ['记录的照片', stats.images, '张']].map(([name, value, unit]) => `<div><span>${name}</span><strong class="num">${value}<small>${unit}</small></strong></div>`).join('')}</div>
     <div class="stats-grid">${postTrendMarkup(entries, members, filters.month)}
     <section class="stat-panel"><h2>每个月的小事</h2><p class="muted">按发生日期统计，删除的记录不计入。</p><div class="chart-legend" aria-label="心情颜色">${['happy', 'neutral', 'sad', 'unset'].map(m => `<span class="mood-${m}"><i></i>${moodNames[m]}</span>`).join('')}</div><div class="bar-chart" role="img" aria-label="${esc(stats.months.map(m => `${m.month}：${m.count}条；${monthlyMoods(m.month).map(part => `${moodNames[part.mood]}${part.count}条`).join('，')}`).join('；') || '还没有记录')}"><div class="chart-scale"><span>${max}</span><span>0 条</span></div><div class="chart-bars">${stats.months.map(m => `<div class="bar-column"><span class="num">${m.count}</span><div class="bar-track"><div class="stacked-bar" style="height:${m.count / max * 100}%">${monthlyMoods(m.month).filter(part => part.count).map(part => `<span class="mood-${part.mood}" style="flex:${part.count}" title="${moodNames[part.mood]}：${part.count} 条"></span>`).join('')}</div></div><small>${esc(m.month.slice(2).replace('-', '.'))}</small></div>`).join('') || '<p class="muted">写下第一条后，这里会有变化。</p>'}</div></div></section>
     <section class="stat-panel"><h2>写下这些时的心情</h2><p class="muted">${filled} 条填写了心情，${stats.moods.unset} 条未填写。</p><div class="mood-distribution">${['happy', 'neutral', 'sad'].map(m => `<a class="mood-stat mood-stat-link mood-${m}" href="${esc(timelineFilterHref({ mood: m, month: filters.month }))}" aria-label="查看${filters.month ? `${esc(filters.month)}的` : '全部'}${moodNames[m]}记录，共${stats.moods[m]}条">${icon(moodIcons[m])}<span>${moodNames[m]}</span><span class="mood-track" aria-hidden="true"><span style="width:${filled ? stats.moods[m] / filled * 100 : 0}%"></span></span><strong class="num">${stats.moods[m]}<small> 条</small></strong><span class="mood-view" aria-hidden="true">${icon('arrow')}</span></a>`).join('')}</div><p class="stat-footnote">每次记录都是当时的感受，心情分布不代表关系的好坏。</p></section>
-    ${tagDistributionMarkup(rows)}</div>`;
+    ${tagDistributionMarkup(rows)}</div></section>`;
 }
 function renderAnniversaries() {
   const requested = new URLSearchParams(location.hash.split('?')[1]).get('day');
@@ -450,7 +496,7 @@ function loadOptionalLoginPhotos(create) {
 }
 function renderSettings() {
   return `<header class="page-heading settings-title"><h1>我们与设置</h1><button class="primary" form="settings-form" type="submit">保存设置</button></header><div class="settings-board" data-ui>
-    <nav class="settings-shortcuts" aria-label="更多回忆入口">${navLink(['favorites', 'bookmark', '我的收藏'])}${navLink(['anniversaries', 'heart', '纪念日'])}${navLink(['trash', 'trash', '回收站'])}${state.currentUser.role === 'admin' ? navLink(['admin', 'shield', '管理小屋']) : ''}
+    <nav class="settings-shortcuts" aria-labelledby="settings-shortcuts-title"><h2 id="settings-shortcuts-title">回忆与收藏</h2>${navLink(['events', 'calendar', '重要时刻'])}${navLink(['favorites', 'bookmark', '我的收藏'])}${navLink(['anniversaries', 'heart', '纪念日'])}${navLink(['trash', 'trash', '回收站'])}${state.currentUser.role === 'admin' ? navLink(['admin', 'shield', '管理小屋']) : ''}
       ${pointsUi ? state.currentUser.role === 'admin' ? navLink(['shop-admin', 'gift', '商城管理']) : pointsNavLink() : ''}</nav>
     <form id="settings-form" class="settings-form">
       <section class="settings-section"><h2>共同空间</h2><fieldset class="settings-space-fields">
@@ -534,11 +580,13 @@ function closeModal(saveDraft = true) {
   destroyDatePickers(modalRoot);
   destroyAttachmentSorter(modalRoot);
   clearTimeout(draftTimer);
-  modalRoot.querySelector('dialog')?.close();
+  const dialog = modalRoot.querySelector('dialog[open]');
+  dialog?.close();
   assistant?.setContext(assistantRoot);
   modalRoot.innerHTML = '';
   previewUrls.forEach(url => URL.revokeObjectURL(url)); previewUrls = [];
-  if (dialogReturnFocus?.isConnected) dialogReturnFocus.focus({ preventScroll: true });
+  if (dialogReturnFocus?.isConnected && dialogReturnFocus !== document.body) dialogReturnFocus.focus({ preventScroll: true });
+  else if (dialog) app.querySelector('#main-content')?.focus({ preventScroll: true });
   dialogReturnFocus = null;
 }
 function showProfileEditor(button) {
@@ -584,7 +632,7 @@ function openEditor(entry) {
   const author = entry ? user(entry.authorId) : state.currentUser;
   const suggestions = collectEntryTags(state.entries, state.currentUser);
   openDialog(`<form id="entry-form" data-original-type="${esc(entry?.type || '')}"><header class="editor-header"><div><h2>${entry ? '再添一点细节' : '今天，也值得记住'}</h2></div><div class="editor-who">${avatar(author, true)}<div><span>${esc(author.name)}</span><span id="entry-visibility">${icon('lock')}${visibilityLabel(data.type)}</span></div></div></header>
-    <div class="editor-layout"><div class="editor-story"><label>给这段回忆起个名字 <span class="optional">随记可不填</span><input name="title" value="${esc(data.title || '')}" placeholder="例如：下班路上，一起看了晚霞" maxlength="120" /></label>
+    <div class="editor-fields"><div class="editor-layout"><div class="editor-story"><label>给这段回忆起个名字 <span class="optional">随记可不填</span><input name="title" value="${esc(data.title || '')}" placeholder="例如：下班路上，一起看了晚霞" maxlength="120" /></label>
     <p id="whisper-warning" class="privacy-warning" hidden>${icon('info')}改为悄悄话后，对方将不能再查看；此前的副本、缓存和已签发链接无法即时收回。</p>
     <div class="editor-content"><div class="editor-body-heading"><label for="entry-content">正文</label>${entryEmojiMarkup()}</div><div class="editor-body-field">
       <textarea id="entry-content" name="content" rows="2" placeholder="写下想记住的事" maxlength="20000">${esc(data.content || '')}</textarea>
@@ -592,8 +640,8 @@ function openEditor(entry) {
     <div class="editor-side"><div class="form-two"><label>记录类型<select name="type"><option value="note" ${!['event', 'whisper'].includes(data.type) ? 'selected' : ''}>日常随记</option><option value="event" ${data.type === 'event' ? 'selected' : ''}>重要事件</option><option value="whisper" ${data.type === 'whisper' ? 'selected' : ''}>悄悄话</option></select></label><label>发生在<input name="occurredAt" type="datetime-local" value="${dateTimeInput(data.occurredAt)}" required /></label></div>
     <fieldset class="mood-options"><legend>心情</legend>${['happy', 'neutral', 'sad'].map(m => `<label class="mood-option mood-${m}"><input type="radio" name="mood" value="${m}" ${data.mood === m ? 'checked' : ''} />${icon(moodIcons[m])}<span>${moodNames[m]}</span>${icon('check', 'mood-check')}</label>`).join('')}<label class="mood-option no-mood"><input type="radio" name="mood" value="" ${!data.mood ? 'checked' : ''} /><span>未填写</span>${icon('check', 'mood-check')}</label></fieldset>
     <section class="editor-attachments" aria-label="照片与视频"><label class="upload-control editor-dropzone">${icon('photo')}<span>添加照片或视频</span><small>也可拖入文件</small><input id="media-input" type="file" accept="image/*,video/*" aria-describedby="editor-upload-limits" multiple /></label><small class="upload-hint" id="editor-upload-limits">最多 9 张图片 · 10 个附件 · 单个 ${CONFIG.mode === 'supabase' ? '50 MB' : '50 MiB'}</small><p id="editor-upload-error" class="form-error" role="alert"></p><div id="editor-previews" class="editor-previews"></div></section></div></div>
-    ${entryTagsMarkup(suggestions)}
-    <p id="form-error" class="form-error" role="alert"></p><div class="dialog-footer"><div>${entry && canEdit(entry) ? `<button type="button" class="text-button danger delete-entry" data-action="delete" data-id="${esc(entry.id)}">移到回收站</button>` : ''}<span id="draft-status" role="status">${!entry && (draft.content || draft.title || draft.tags?.length || draft.tagText) ? '已恢复草稿' : ''}</span></div><button type="submit" class="primary">${icon('check')}${entry ? '保存修改' : '收好这一刻'}</button></div></form>`, 'editor-dialog');
+    ${entryTagsMarkup(suggestions)}</div>
+    <div class="editor-actions"><p id="form-error" class="form-error" role="alert"></p><div class="dialog-footer"><div>${entry && canEdit(entry) ? `<button type="button" class="text-button danger delete-entry" data-action="delete" data-id="${esc(entry.id)}">移到回收站</button>` : ''}<span id="draft-status" role="status">${!entry && (draft.content || draft.title || draft.tags?.length || draft.tagText) ? '已恢复草稿' : ''}</span></div><button type="submit" class="primary">${icon('check')}${entry ? '保存修改' : '收好这一刻'}</button></div></div></form>`, 'editor-dialog');
   editorId = entry?.id || null;
   editorTags = mountEntryTags(modalRoot.querySelector('.editor-tags'), { tags: data.tags, tagText: draft.tagText, onChange: scheduleDraft });
   editorAttachments = (entry?.media || []).map(media => ({ key: crypto.randomUUID(), kind: 'media', media }));
@@ -718,6 +766,22 @@ async function exportData(scope) {
 }
 
 document.addEventListener('click', async event => {
+  if (event.target.closest('.skip-link')) {
+    const main = app.querySelector('main');
+    if (!main) return;
+    event.preventDefault();
+    main.tabIndex = -1;
+    main.focus();
+    return;
+  }
+  const original = route() === 'album' && event.target.closest('.album-source-link, .media-viewer-post');
+  if (original && event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
+    const scroll = pageScrollRoot();
+    albumReturn = {
+      hash: location.hash, original: original.hash, top: scroll === window ? window.scrollY : scroll.scrollTop,
+      month: filters.month, mediaType: filters.mediaType, focusId: original.id || dialogReturnFocus?.id,
+    };
+  }
   const button = event.target.closest('[data-action]'); if (!button || button.matches(':disabled')) return;
   const { action, id, value, index } = button.dataset;
   try {
@@ -728,6 +792,14 @@ document.addEventListener('click', async event => {
       case 'open-search': showMobileSearch(button); break;
       case 'profile': showProfileEditor(button); break;
       case 'open-feed-date': showFeedDatePicker(button); break;
+      case 'toggle-feed-filters': {
+        feedFiltersExpanded = !feedFiltersExpanded;
+        button.setAttribute('aria-expanded', String(feedFiltersExpanded));
+        const options = document.getElementById('feed-filter-options');
+        options.toggleAttribute('data-open', feedFiltersExpanded);
+        if (feedFiltersExpanded && event.detail === 0) options.querySelector('button:not([hidden]), select')?.focus();
+        break;
+      }
       case 'apply-feed-date':
         filters.month = value.slice(0, 7);
         selectedDay = value.length === 10 ? value : '';
@@ -750,12 +822,25 @@ document.addEventListener('click', async event => {
         event.preventDefault();
         clearTimeout(searchTimer);
         history.pushState(null, '', timelineFilterHref({ tag: value, month: filters.month }));
-        restoreLinkedFilters(); feedTagsExpanded = false;
+        restoreLinkedFilters(); feedTagsExpanded = false; feedFiltersExpanded = false;
         render(); scrollToPageTop();
-        document.getElementById(`filter-tag-value-${encodeURIComponent(value)}`)?.focus({ preventScroll: true });
+        document.getElementById('feed-active-scope')?.focus({ preventScroll: true });
         break;
-      case 'reaction': button.disabled = true; await provider.toggleReaction(id); render(); break;
-      case 'favorite': button.disabled = true; await provider.toggleFavorite(id); render(); break;
+      case 'reaction':
+      case 'favorite': {
+        const userId = state.currentUser.id;
+        const view = route();
+        const focused = document.activeElement === button;
+        button.disabled = true;
+        if (action === 'reaction') await provider.toggleReaction(id);
+        else await provider.toggleFavorite(id);
+        if (state.currentUser?.id !== userId || route() !== view) break;
+        render();
+        const updated = app.querySelector(`[data-action="${action}"][data-id="${CSS.escape(id)}"]`);
+        if (focused && document.activeElement === document.body) updated?.focus({ preventScroll: true });
+        animateActionFeedback(updated);
+        break;
+      }
       case 'detail': showDetail(id); break;
       case 'reply-comment': setCommentReply(id); break;
       case 'cancel-comment-reply': setCommentReply(null); break;
@@ -989,17 +1074,28 @@ document.addEventListener('submit', async event => {
   }
   finally { if (submit?.isConnected) submit.disabled = form.id === 'login-form' ? !loginVerification?.getToken() : false; }
 });
-window.addEventListener('hashchange', () => {
+window.addEventListener('hashchange', event => {
   if (bootPending || (!provider && CONFIG.mode !== 'preview')) return;
   clearTimeout(searchTimer);
   if (modalRoot.querySelector('.search-dialog, .feed-date-dialog, .detail-dialog, .media-viewer, .trash-confirm-dialog')) closeModal();
   feedTagsExpanded = false;
+  feedFiltersExpanded = false;
   expandedEntries.clear();
   restoreLinkedFilters();
+  const returning = albumReturn && location.hash === albumReturn.hash && new URL(event.oldURL, location.href).hash === albumReturn.original;
+  if (returning) {
+    filters.month = albumReturn.month;
+    filters.mediaType = albumReturn.mediaType;
+  }
   render();
   openLinkedEntry();
-  scrollToPageTop();
-  if (route() === 'timeline' && new URLSearchParams(location.hash.split('?')[1] || '').has('mood')) document.getElementById('filter-mood')?.focus({ preventScroll: true });
+  if (returning) {
+    const { top, focusId } = albumReturn;
+    albumReturn = null;
+    pageScrollRoot().scrollTo({ top });
+    if (focusId) document.getElementById(focusId)?.focus({ preventScroll: true });
+  } else scrollToPageTop();
+  if (route() === 'timeline' && (filters.mood !== 'all' || filters.tag)) document.getElementById('feed-active-scope')?.focus({ preventScroll: true });
 });
 window.addEventListener('memory:session-ended', () => {
   unmountEntryPreviews?.();
@@ -1018,7 +1114,7 @@ function renderLogin() {
     return;
   }
   const preview = CONFIG.mode === 'preview';
-  app.innerHTML = `<main class="login-page"><div class="login-layout"><section class="login-story" aria-label="朝夕"><div class="login-story-copy"><p class="login-intro">留给两个人的地方</p><h1>把日子过成故事，<br>把我们写进朝夕。</h1><p>一顿晚饭，一次远行，<br>还有那些说不完的小事。<br>都值得好好记住。</p></div><p class="login-story-end">朝夕之间，都是我们。</p></section><section class="login-panel" aria-labelledby="login-title"><header class="login-panel-heading"><div class="login-brand" aria-label="朝夕，我们的记忆"><img src="./assets/mark.svg" alt="" width="44" height="44" /><span>朝夕<small>我们的记忆</small></span></div><div class="login-lock">${icon('lock')}<span>${preview ? '登录预览' : '我们的共同空间'}</span></div></header><h2 id="login-title">好久不见，欢迎回家</h2><p>登录后，翻开属于我们的那一页。</p><form id="login-form"><label for="login-username">账号<input id="login-username" name="username" autocomplete="${preview ? 'off' : 'username'}" placeholder="输入你的账号" maxlength="64" autocapitalize="none" spellcheck="false" required ${preview ? 'disabled' : ''} /></label><label for="login-password">密码<input id="login-password" name="password" type="password" autocomplete="${preview ? 'off' : 'current-password'}" placeholder="输入你的密码" maxlength="256" required ${preview ? 'disabled' : ''} /></label><div class="login-verification"><div id="login-captcha"></div><p id="verification-status" role="status">${preview ? '正式登录服务尚未接通。' : '正在准备安全验证…'}</p><button type="button" id="verification-retry" class="text-button" hidden>重新加载验证</button></div><p class="form-error" role="alert"></p><button type="submit" class="primary" disabled>翻开我们的记忆${icon('arrow')}</button></form>${preview ? '<p class="login-preview-note">当前是 GitHub Pages 登录预览。私密空间待后端开通后启用，这里不会提交账号密码，也不会展示回忆。</p>' : `<p class="login-footnote">${icon('lock')}仅限受邀账号 · 不开放注册<br />本设备会保持登录，公用设备使用后请退出。</p>`}<button class="text-button login-updates" data-action="updates">系统更新信息</button></section></div></main>`;
+  app.innerHTML = `<main class="login-page"><div class="login-layout"><section class="login-panel" aria-labelledby="login-title"><header class="login-panel-heading"><div class="login-brand" aria-label="朝夕，我们的记忆"><img src="./assets/mark.svg" alt="" width="44" height="44" /><span>朝夕<small>我们的记忆</small></span></div><div class="login-lock">${icon('lock')}<span>${preview ? '登录预览' : '我们的共同空间'}</span></div></header><h2 id="login-title">好久不见，欢迎回家</h2><p>登录后，翻开属于我们的那一页。</p><form id="login-form"><label for="login-username">账号<input id="login-username" name="username" autocomplete="${preview ? 'off' : 'username'}" placeholder="输入你的账号" maxlength="64" autocapitalize="none" spellcheck="false" required ${preview ? 'disabled' : ''} /></label><label for="login-password">密码<input id="login-password" name="password" type="password" autocomplete="${preview ? 'off' : 'current-password'}" placeholder="输入你的密码" maxlength="256" required ${preview ? 'disabled' : ''} /></label><div class="login-verification"><div id="login-captcha"></div><p id="verification-status" role="status">${preview ? '正式登录服务尚未接通。' : '正在准备安全验证…'}</p><button type="button" id="verification-retry" class="text-button" hidden>重新加载验证</button></div><p class="form-error" role="alert"></p><button type="submit" class="primary" disabled>翻开我们的记忆${icon('arrow')}</button></form>${preview ? '<p class="login-preview-note">当前是 GitHub Pages 登录预览。私密空间待后端开通后启用，这里不会提交账号密码，也不会展示回忆。</p>' : `<p class="login-footnote">${icon('lock')}仅限受邀账号 · 不开放注册<br />本设备会保持登录，公用设备使用后请退出。</p>`}<button class="text-button login-updates" data-action="updates">系统更新信息</button></section><section class="login-story" aria-label="朝夕"><div class="login-story-copy"><p class="login-intro">留给两个人的地方</p><h1>把日子过成故事，<br>把我们写进朝夕。</h1><p>一顿晚饭，一次远行，<br>还有那些说不完的小事。<br>都值得好好记住。</p></div><p class="login-story-end">朝夕之间，都是我们。</p></section></div></main>`;
   if (!preview) {
     mountLoginPhotoStory();
     if (loginPending) {

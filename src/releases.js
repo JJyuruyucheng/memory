@@ -2,6 +2,15 @@
 // Earlier product releases were reconstructed from the actual Git history.
 export const releaseHistory = Object.freeze([
   {
+    number: 37, date: '2026-12-04', version: 'v0.19.0', title: '朝夕界面与交互更新',
+    changes: [
+      '统一登录、导航、时光线和设置的布局与视觉层级。手机端收拢筛选，保留日期入口、已选范围和最近纪念日。',
+      '优化记录表单、附件预览和相册卡片。小屏幕编辑长文时，提交按钮有独立位置。',
+      '整理时光统计、积分、商城、背包、通知和商城管理的版面与操作反馈。',
+      '页面切换、浮层和收藏等操作加入短过渡，跟随设备的减少动态效果偏好。',
+    ],
+  },
+  {
     number: 36, date: '2026-11-24', version: 'v0.18.2', title: '相册可查看原帖',
     changes: [
       '相册缩略图可打开附件预览，卡片下方与预览窗口都可进入对应原帖。',

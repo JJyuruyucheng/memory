@@ -73,24 +73,10 @@
   background-color: var(--reaction-fill, #f7e4e9);
 }
 
-.reaction-button[aria-pressed="true"] .icon {
-  fill: currentColor;
-  animation: memory-heart-acknowledge 320ms ease-out 1;
-}
+.reaction-button[aria-pressed="true"] .icon { fill: currentColor; }
 
 .reaction-button:not(:disabled):not([aria-disabled="true"]):active .icon {
   transform: scale(0.94);
-}
-
-.reaction-button:disabled .icon,
-.reaction-button[aria-disabled="true"] .icon {
-  animation: none;
-}
-
-@keyframes memory-heart-acknowledge {
-  0%, 100% { transform: scale(1); }
-  45% { transform: scale(1.14); }
-  72% { transform: scale(0.98); }
 }
 
 @media (prefers-reduced-motion: reduce) {

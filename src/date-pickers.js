@@ -38,7 +38,7 @@ function load() {
 }
 export function destroyDatePickers(root) {
   for (const record of mounted) if (!record.input.isConnected || root?.contains(record.input)) {
-    record.picker.destroy(); record.host.remove(); mounted.delete(record);
+    record.events.abort(); record.picker.destroy(); record.host.remove(); mounted.delete(record);
   }
 }
 export async function mountDatePickers(root = document) {
@@ -60,7 +60,9 @@ export async function mountDatePickers(root = document) {
     // A host inside the modal keeps the picker in the dialog's top layer.
     const host = document.createElement('div'); host.className = 'date-picker-host';
     (input.closest('dialog') || document.body).append(host);
-    let record;
+    const events = new AbortController(), { signal } = events;
+    const viewport = window.visualViewport;
+    let record, reposition;
     const write = date => {
       input.value = date ? formatPickerDate(date, kind) : '';
       display.setCustomValidity(!date && input.required ? '请选择有效的日期。' : '');
@@ -82,14 +84,29 @@ export async function mountDatePickers(root = document) {
         { content: '确定', onClick: dp => { if (!dp.selectedDates.length) dp.selectDate(currentDate()); dp.hide(); display.blur(); } },
       ],
       position({ $datepicker, $target, $pointer }) {
-        const box = $target.getBoundingClientRect(), width = $datepicker.offsetWidth, height = $datepicker.offsetHeight;
-        const top = box.bottom + 8 + height <= innerHeight ? box.bottom + 8 : Math.max(8, box.top - height - 8);
-        $datepicker.style.position = 'fixed'; $datepicker.style.left = `${Math.max(8, Math.min(box.left, innerWidth - width - 8))}px`; $datepicker.style.top = `${top}px`; $pointer.style.display = 'none';
+        reposition = () => {
+          const visible = viewport?.scale === 1 ? viewport : null;
+          const height = visible?.height ?? innerHeight, edge = visible?.offsetTop ?? 0;
+          $datepicker.style.position = 'fixed';
+          $datepicker.toggleAttribute('data-compact', height < 480);
+          $datepicker.style.maxHeight = `${height - 16}px`;
+          $datepicker.style.maxWidth = `${innerWidth - 16}px`;
+          const box = $target.getBoundingClientRect(), width = $datepicker.offsetWidth, panelHeight = $datepicker.offsetHeight;
+          const bottom = edge + height - 8;
+          const top = box.bottom + 8 + panelHeight <= bottom ? box.bottom + 8 : box.top - panelHeight - 8;
+          $datepicker.style.left = `${Math.max(8, Math.min(box.left, innerWidth - width - 8))}px`;
+          $datepicker.style.top = `${Math.max(edge + 8, Math.min(top, bottom - panelHeight))}px`;
+          $pointer.style.display = 'none';
+        };
+        reposition();
       },
       onSelect: ({ date }) => write(date || null),
       onShow: () => { for (const other of mounted) if (other !== record) other.picker.hide(); display.setAttribute('aria-expanded', 'true'); },
       onHide: () => display.setAttribute('aria-expanded', 'false'),
     });
+    const followViewport = () => { if (picker.visible) reposition?.(); };
+    viewport?.addEventListener('resize', followViewport, { signal });
+    viewport?.addEventListener('scroll', followViewport, { signal });
     display.addEventListener('change', event => {
       if (!event.isTrusted) return;
       // The library fires change itself; genuine edits are parsed strictly as local time.
@@ -97,8 +114,13 @@ export async function mountDatePickers(root = document) {
       if (!date && display.value) { input.value = ''; display.setCustomValidity('请按示例填写有效日期，如 2026-11-16。'); return; }
       if (date) picker.selectDate(date, { silent: true }); else picker.clear({ silent: true });
       write(date);
-    });
-    display.addEventListener('keydown', event => { if (event.key === 'Escape' && picker.visible) { event.preventDefault(); event.stopPropagation(); picker.hide(); } });
-    record = { input, display, picker, host }; mounted.add(record);
+    }, { signal });
+    display.addEventListener('keydown', event => {
+      if (event.key !== 'Escape' || !picker.visible) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      picker.hide();
+    }, { signal, capture: true });
+    record = { input, display, picker, host, events }; mounted.add(record);
   }
 }

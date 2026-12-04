@@ -137,7 +137,7 @@ function parseRules(text) {
 }
 
 function balanceMarkup(summary, extra = '') {
-  return panel('我的积分', `<strong>${amount(summary?.balance)}<small>分</small></strong>${extra}`, 'points-balance');
+  return panel('可用积分', `<strong>${amount(summary?.balance)}<small>分</small></strong>${extra}`, 'points-balance');
 }
 
 function ledgerMarkup(rows) {
@@ -203,7 +203,7 @@ function productMarkup(row, balance, { admin = false, canSort = false } = {}) {
     : button('redeem', label, { id: row.id, primary: true, disabled: soldOut || insufficient || !Number.isSafeInteger(balance), more: ' aria-haspopup="dialog"' });
   return `<li class="points-panel points-product${admin ? ' points-admin-product' : ''}"${productId}>${cover(row.cover)}${tools}<div class="points-product-body">
     <h3>${esc(row.name)}</h3>${row.description ? `<p>${esc(row.description)}</p>` : ''}
-    <div class="points-product-meta"><strong>${credits(row.price)}</strong><span>库存 ${esc(row.stock)}</span></div>
+    <div class="points-product-meta"><strong>${credits(row.price)}</strong><span${soldOut ? ' class="points-stock-empty"' : ''}>库存 ${esc(row.stock)}</span></div>
     ${action}
   </div></li>`;
 }
@@ -211,7 +211,7 @@ function productMarkup(row, balance, { admin = false, canSort = false } = {}) {
 function receiptMarkup(row, { admin = false, userName = '', selected = false } = {}) {
   return `<li class="points-row points-receipt"${selected ? ' data-points-selected tabindex="-1"' : ''}>
     <div class="points-receipt-details">${admin ? '' : cover(row.cover)}<div><h3>${esc(row.name)}</h3><p>${admin ? `${esc(userName)} · ` : ''}${credits(row.price)} · ${time(row.redeemed_at)}</p>
-    ${row.used_at ? `<p>已使用 · ${time(row.used_at)}</p>` : '<p>待使用</p>'}</div></div>
+    ${row.used_at ? `<p>已使用 · ${time(row.used_at)}</p>` : admin ? '<p>待使用</p>' : ''}</div></div>
     ${!admin && !row.used_at ? button('use', '使用', { id: row.id, more: ' aria-haspopup="dialog"' }) : ''}</li>`;
 }
 
@@ -240,6 +240,7 @@ export function mountPointsUi({ app, modalRoot, provider, getUser, getUsers = ()
   let previousRoute;
   let previousOrder;
   let inboxOpen = false;
+  let lastUnreadCount = 0;
   let dialogueBusy = false;
   let returnFocus;
   let busyChallenge = false;
@@ -305,9 +306,11 @@ export function mountPointsUi({ app, modalRoot, provider, getUser, getUsers = ()
   function viewBody(route) {
     const wallet = summary();
     if (route === 'points') return dataBody('summary', store, state => `<div class="points-layout">
-      <div class="points-wallet">${balanceMarkup(state, `<div class="points-card-actions">${link('shop', '去兑换')}</div>`)}</div>
+      <div class="points-wallet">${balanceMarkup(state, link('shop', '去兑换'))}</div>
       <div class="points-stack points-main">
-        ${panel('积分规则', dataBody('rules', store, rulesMarkup))}
+        <details class="points-panel points-rules-details"><summary><span>积分规则</span>${icon('down')}</summary>
+          ${dataBody('rules', store, rulesMarkup)}
+        </details>
         ${panel('积分明细', ledgerMarkup(state.ledger))}
         ${panel('共同挑战', challengeMarkup(state.challenges, getUser()))}
         ${panel('共同回忆', memoriesMarkup(state.memories, getUser()))}
@@ -317,7 +320,7 @@ export function mountPointsUi({ app, modalRoot, provider, getUser, getUsers = ()
       </aside></div>`);
     if (route === 'shop') return `<div class="points-store-balance">${link('points', `可用积分 ${credits(wallet?.balance)}`)}</div>
       ${store.get('summary')?.error ? dataBody('summary', store, () => '') : ''}
-      <section aria-labelledby="points-shop-catalog"><h2 id="points-shop-catalog" class="sr-only">可兑换商品</h2>
+      <section aria-labelledby="points-shop-catalog"><h2 id="points-shop-catalog" class="sr-only">兑换商品</h2>
       ${dataBody('catalog', store, items => {
         const available = items.filter(row => row.active !== false);
         return available.length ? `<ul class="points-grid">${available.map(row => productMarkup(row, wallet?.balance)).join('')}</ul>` : status('暂时没有上架商品。');
@@ -325,12 +328,12 @@ export function mountPointsUi({ app, modalRoot, provider, getUser, getUsers = ()
     if (route === 'backpack') return dataBody('backpack', store, items => {
       const available = items.filter(item => !item.used_at);
       const used = items.filter(item => item.used_at);
-      return `<div class="points-stack">
-        ${panel('待使用', orderList(available, { emptyText: '没有待使用的商品。' }))}
-        ${panel('已使用', orderList(used, { emptyText: '还没有使用过商品。' }))}
+      return `<div class="points-stack points-backpack">
+        ${panel(`待使用 <span class="points-section-count">${available.length} 件</span>`, orderList(available, { emptyText: '没有待使用的商品。' }))}
+        ${panel(`已使用 <span class="points-section-count">${used.length} 件</span>`, orderList(used, { emptyText: '还没有使用过商品。' }))}
       </div>`;
     });
-    if (route === 'shop-admin') return `<div class="points-stack">
+    if (route === 'shop-admin') return `<div class="points-stack points-admin-layout">
       <section class="points-admin-products" aria-labelledby="points-admin-products-title">
         <div class="points-panel-header"><h2 id="points-admin-products-title">商品与库存</h2>${button('edit-product', '添加商品', { primary: true, more: ' aria-haspopup="dialog"' })}</div>
         ${dataBody('adminCatalog', store, items => adminProductMarkup(items, Boolean(provider.pointsAdminReorder)))}
@@ -341,7 +344,7 @@ export function mountPointsUi({ app, modalRoot, provider, getUser, getUsers = ()
       </section>
       ${panel('共同挑战', `<p>双方确认完成后发放积分。</p><div class="points-card-actions">${button('new-challenge', '发布挑战', { more: ' aria-haspopup="dialog"' })}</div>
         ${dataBody('adminChallenges', store, adminChallengeMarkup)}`)}
-      ${panel('兑换记录', dataBody('adminOrders', store, items => orderList(items, { admin: true, name: userName, orderId: linkedOrder() })))}
+      ${panel('兑换记录', dataBody('adminOrders', store, items => orderList(items, { admin: true, name: userName, orderId: linkedOrder() })), 'points-admin-orders')}
     </div>`;
     return '';
   }
@@ -365,11 +368,17 @@ export function mountPointsUi({ app, modalRoot, provider, getUser, getUsers = ()
 
   function updateBell() {
     const count = notifications()?.unread ?? 0;
+    const showIncrease = count > lastUnreadCount && !matchMedia('(prefers-reduced-motion: reduce)').matches;
+    lastUnreadCount = count;
     for (const control of app.querySelectorAll('[data-points-bell]')) {
       control.setAttribute('aria-label', count ? `消息通知，${count} 条未读` : '消息通知');
       const badge = control.querySelector('.points-bell-count');
       badge.hidden = !count;
       badge.textContent = count > 99 ? '99+' : String(count);
+      if (showIncrease) badge.animate?.(
+        [{ transform: 'translate(2px, -2px) scale(.85)' }, { transform: 'none' }],
+        { duration: 180, easing: 'cubic-bezier(.2,.8,.3,1)' },
+      );
     }
   }
 
@@ -514,8 +523,16 @@ export function mountPointsUi({ app, modalRoot, provider, getUser, getUsers = ()
       const active = document.activeElement;
       const action = region.contains(active) ? active.dataset.pointsAction : null;
       const id = action ? active.dataset.pointsId : null;
+      const rules = region.querySelector('.points-rules-details');
+      const rulesOpen = rules?.open;
+      const rulesFocused = active === rules?.querySelector('summary');
       region.innerHTML = viewBody(route);
       if (action) (findControl(action, id, region) ?? region).focus({ preventScroll: true });
+      const nextRules = region.querySelector('.points-rules-details');
+      if (nextRules) {
+        nextRules.open = rulesOpen ?? false;
+        if (rulesFocused) nextRules.querySelector('summary').focus({ preventScroll: true });
+      }
       if (route === 'shop-admin') {
         adminDrawPending = false;
         syncAdminSort();

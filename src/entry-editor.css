@@ -1,0 +1,152 @@
+.dialog.editor-dialog:has(.editor-fields) {
+  --editor-inset: 28px;
+  --editor-edge: 20px;
+  width: min(1040px, calc(100% - 2 * var(--editor-edge)));
+  max-height: calc(var(--editor-viewport-height, 100dvh) - 2 * var(--editor-edge));
+  inset-block-start: calc(var(--editor-viewport-top, 0px) + var(--editor-edge));
+  inset-block-end: calc(var(--editor-viewport-bottom, 0px) + var(--editor-edge));
+  padding: 0;
+  overflow: hidden;
+}
+.dialog.editor-dialog #entry-form {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  max-height: calc(var(--editor-viewport-height, 100dvh) - 2 * var(--editor-edge));
+  gap: 0;
+}
+.editor-dialog .editor-header {
+  padding: 16px calc(var(--editor-inset) + 48px) 14px var(--editor-inset);
+  border-bottom: 1px solid var(--border);
+}
+.editor-dialog .editor-header h2 {
+  font-size: 22px;
+  font-weight: 650;
+  line-height: 1.35;
+}
+.editor-dialog .editor-header .editor-who { gap: 8px; }
+.editor-dialog .editor-header #entry-visibility {
+  color: var(--primary);
+  font-size: 12px;
+}
+.editor-dialog > .dialog-close {
+  inset: 11px 13px auto auto;
+  min-width: 44px;
+  min-height: 44px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  z-index: 3;
+}
+.editor-dialog .editor-fields {
+  display: grid;
+  align-content: start;
+  gap: 16px;
+  min-height: 0;
+  padding: 16px var(--editor-inset) 18px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scroll-padding-block: 12px;
+  scrollbar-width: thin;
+}
+.editor-dialog .editor-layout { align-items: start; }
+.editor-dialog .editor-story, .editor-dialog .editor-side { gap: 12px; }
+.editor-dialog .editor-story .optional { color: var(--muted); font-size: 12px; }
+.editor-dialog .editor-body-field textarea {
+  max-height: max(6rem, calc(var(--editor-viewport-height, 100dvh) * .56));
+  overflow-y: auto;
+}
+.editor-dialog .mood-options .mood-option.no-mood > span { padding-top: 0; }
+.editor-dialog .mood-option.no-mood::before {
+  content: '—';
+  height: 18px;
+  font-size: 18px;
+  line-height: 1;
+}
+.editor-dialog .mood-options .mood-option:has(input:checked) { font-weight: 650; }
+.editor-dialog .editor-attachments .editor-dropzone {
+  min-height: 44px;
+  border-radius: 10px;
+}
+.editor-dialog .editor-previews:not(:empty) {
+  grid-template-columns: repeat(auto-fill, minmax(72px, 1fr));
+  gap: 8px;
+  padding: 2px;
+}
+.editor-dialog .editor-previews .attachment-preview {
+  aspect-ratio: 1;
+  border: 1px solid var(--border);
+}
+.editor-dialog .attachment-preview .preview-remove {
+  inset-block-start: 0;
+  inset-inline-end: 0;
+  width: 30px;
+  height: 30px;
+  border: none;
+  background: transparent;
+}
+.editor-dialog .preview-remove::before {
+  content: '';
+  position: absolute;
+  width: 20px;
+  height: 20px;
+  background: var(--surface);
+  border: 1px solid var(--control);
+  border-radius: 50%;
+}
+.editor-dialog .preview-remove .icon { position: relative; }
+.editor-dialog .editor-actions {
+  padding: 10px var(--editor-inset) max(10px, env(safe-area-inset-bottom));
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+}
+.editor-dialog .editor-actions #form-error:not(:empty) {
+  margin: 0 0 8px;
+  max-height: 4.5em;
+  overflow-y: auto;
+}
+.editor-dialog .editor-actions .dialog-footer {
+  position: static;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  flex-wrap: nowrap;
+  gap: 8px 16px;
+}
+.editor-dialog .editor-actions .primary { flex: none; min-height: 44px; }
+.editor-dialog .editor-actions .delete-entry {
+  min-height: 44px;
+  padding: 5px 0;
+  font-size: 12px;
+  text-align: left;
+}
+.editor-dialog .editor-actions #draft-status { font-size: 12px; }
+@media (max-width: 760px) {
+  .dialog.editor-dialog:has(.editor-fields) {
+    --editor-inset: 16px;
+    --editor-edge: 8px;
+    border-radius: 16px;
+  }
+  .editor-dialog .editor-header { display: block; padding-block: 13px 10px; }
+  .editor-dialog .editor-header h2 { font-size: 20px; }
+  .editor-dialog .editor-header .editor-who { margin-top: 6px; }
+  .editor-dialog .editor-header .editor-who .avatar { width: 26px; height: 26px; }
+  .editor-dialog .editor-fields { gap: 14px; padding-block: 12px 14px; }
+  .editor-dialog .editor-layout { gap: 12px; }
+  .editor-dialog .editor-fields :is(input:not([type=file],[type=radio]), select, textarea) { min-height: 44px; }
+  .editor-dialog .editor-fields :is(input[name=title], input#entry-tag-text, textarea) { font-size: 16px; }
+  .editor-dialog .editor-fields .entry-tag-chip button { min-height: 32px; }
+  .editor-dialog .editor-fields .entry-tag-suggestions .tag-filter { min-height: 36px; }
+  .editor-dialog .editor-fields .attachment-preview .preview-remove { width: 44px; height: 44px; }
+  .editor-dialog .attachment-preview .preview-remove::before,
+  .editor-dialog .attachment-preview .preview-remove .icon {
+    justify-self: end;
+    align-self: start;
+    margin: 3px 3px 0 0;
+  }
+  .editor-dialog .attachment-preview .preview-remove .icon { margin: 7px 7px 0 0; }
+}
+@media (max-width: 360px) {
+  .editor-dialog .editor-actions .dialog-footer { gap: 8px; }
+  .editor-dialog .editor-header #entry-visibility { font-size: 11px; }
+  .editor-dialog .editor-fields .editor-dropzone small { display: none; }
+}

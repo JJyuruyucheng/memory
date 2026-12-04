@@ -34,3 +34,16 @@
 ## 集成约定
 
 主样式后加载 `src/components.css`。按钮继续使用原生 `<button>` 与现有 `.icon` SVG，不增加第三方 DOM 依赖；`.primary` 承载发布/保存等主操作，`.reaction-button` 用于有 `aria-pressed` 的回应操作。视觉与触控体验需在最终页面的桌面、手机和减少动态效果设置下检查，源码核查不能替代浏览器实测。
+
+## Transitions.dev 动效（2026-12-04）
+
+使用公开库的动效结构，按朝夕的内容和操作频次调节动效。过渡时间集中在 120–200 ms，前进与返回使用相反的小幅位移，只在页面路由变化时播放。通过浏览器的导航记录识别返回，缺少支持时使用同一入场。依据 [Transitions.dev 动效库](https://transitions.dev/library.html) 与 [公开配方](https://github.com/Jakubantalik/transitions.dev/tree/0216a76779c8832d94ccc70de281a8314280a74a/skills/transitions-dev)。
+
+| 公开示例 | 朝夕实现 |
+| --- | --- |
+| Page side-by-side | 时光线、相册、统计、积分等入口切换时，主内容轻移淡入 |
+| Menu dropdown、Panel reveal | 手机筛选、表情、瓜子与音乐控件的面板从触发方向展开 |
+| Modal open/close | 原生对话框沿用焦点、Escape 和背景遮罩，入场使用轻微缩放 |
+| Like、Notification badge、Toast | 喜欢、收藏等真实状态完成后反馈一次，未读增加才提示，结果提示短暂淡入 |
+
+本地实现位于 `src/motion.css` 与 `src/motion.js`。减少动态效果时保留文字、计数和按下状态。示例的使用范围遵循 [Transitions.dev 配方许可](https://transitions.dev/terms.html#using)。

@@ -1,0 +1,101 @@
+/* Motion patterns adapted from the Transitions.dev public library.
+ * Page side-by-side, Menu dropdown, Modal open/close, Panel reveal, Like and Toast.
+ * https://transitions.dev/library.html · https://transitions.dev/terms.html#using
+ */
+:root {
+  --motion-quick: 120ms;
+  --motion-panel: 180ms;
+  --motion-page: 200ms;
+  --ease-arrive: cubic-bezier(.2, .72, .28, 1);
+  --ease-leave: cubic-bezier(.35, 0, .8, .6);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  #main-content[data-page-motion='forward'] { --page-offset: 10px; }
+  #main-content[data-page-motion='back'] { --page-offset: -10px; }
+  #main-content[data-page-motion] > * {
+    animation: chaoxi-page-in var(--motion-page) var(--ease-arrive) both;
+  }
+
+  @keyframes chaoxi-page-in {
+    from { opacity: .45; translate: var(--page-offset) 0; }
+    to { opacity: 1; translate: none; }
+  }
+
+  /* Native dialog state and focus update immediately. Browsers with discrete
+     transitions can still paint the exit while a closed dialog is in the DOM. */
+  dialog.dialog {
+    opacity: 0;
+    translate: 0 5px;
+    scale: .985;
+    transition:
+      opacity var(--motion-quick) var(--ease-leave),
+      translate var(--motion-quick) var(--ease-leave),
+      scale var(--motion-quick) var(--ease-leave),
+      display var(--motion-quick) allow-discrete,
+      overlay var(--motion-quick) allow-discrete;
+  }
+  dialog.dialog[open] {
+    opacity: 1;
+    translate: none;
+    scale: 1;
+    transition-duration: var(--motion-panel);
+    transition-timing-function: var(--ease-arrive);
+  }
+  dialog.dialog::backdrop {
+    opacity: 0;
+    transition: opacity var(--motion-quick) var(--ease-leave),
+      display var(--motion-quick) allow-discrete,
+      overlay var(--motion-quick) allow-discrete;
+  }
+  dialog.dialog[open]::backdrop {
+    opacity: 1;
+    transition-duration: var(--motion-panel);
+    transition-timing-function: var(--ease-arrive);
+  }
+  dialog.dialog:not([open]), dialog.dialog:not([open])::backdrop { pointer-events: none; }
+  @starting-style {
+    dialog.dialog[open] { opacity: 0; translate: 0 5px; scale: .985; }
+    dialog.dialog[open]::backdrop { opacity: 0; }
+  }
+
+  :is([data-reveal-panel], .entry-emoji-panel, .tabby-chat, .bgm-panel, .bgm-lyric-options):not([hidden]) {
+    transform-origin: var(--panel-origin, top right);
+    animation: chaoxi-panel-in var(--motion-panel) var(--ease-arrive) both;
+  }
+  .tabby-chat { --panel-origin: bottom right; }
+  .bgm-panel { --panel-origin: center right; }
+  @media (max-width: 760px) {
+    .feed-filter-options[data-open]:not([hidden]) {
+      transform-origin: top right;
+      animation: chaoxi-panel-in var(--motion-panel) var(--ease-arrive) both;
+    }
+  }
+  @keyframes chaoxi-panel-in {
+    from { opacity: .25; scale: .98; }
+    to { opacity: 1; scale: none; }
+  }
+
+  :is(button, a):is(.primary, .secondary, .mobile-compose, .memory-confirm-button, .bookmark-button, .reaction-button) {
+    transition:
+      color var(--motion-quick) var(--ease-arrive),
+      background-color var(--motion-quick) var(--ease-arrive),
+      border-color var(--motion-quick) var(--ease-arrive),
+      scale var(--motion-quick) var(--ease-arrive);
+  }
+  :is(button, a):is(.primary, .secondary, .mobile-compose, .memory-confirm-button, .bookmark-button, .reaction-button):not(:disabled):not([aria-disabled='true']):active {
+    scale: .98;
+  }
+
+  #toast[role='status'] {
+    transition: opacity var(--motion-quick) var(--ease-leave), transform var(--motion-quick) var(--ease-leave);
+  }
+  #toast[role='status'].visible {
+    transition-duration: var(--motion-panel);
+    transition-timing-function: var(--ease-arrive);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #toast[role='status'] { transition: none; }
+}

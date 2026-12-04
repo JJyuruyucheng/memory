@@ -7,9 +7,12 @@
   align-items: start;
 }
 .album-toolbar.album-collection-toolbar {
-  margin-bottom: 22px;
-  padding-bottom: 18px;
+  margin-bottom: 20px;
+  padding-bottom: 16px;
   border-bottom: 1px solid var(--border);
+}
+.album-collection-toolbar .segmented button, .album-collection-toolbar .select-field input {
+  min-height: 40px;
 }
 .album-photo-wall .album-card { min-width: 0; }
 .album-photo-wall .album-item {
@@ -17,7 +20,7 @@
   width: 100%;
   padding: 0;
   border: 0;
-  border-radius: 0;
+  border-radius: 10px;
   overflow: visible;
   background: none;
   text-align: left;
@@ -29,9 +32,10 @@
   width: 100%;
   aspect-ratio: 5 / 6;
   overflow: hidden;
-  border: 5px solid var(--surface);
+  border: 4px solid var(--surface);
   border-radius: 10px;
   background: var(--raised);
+  box-shadow: 0 0 0 1px var(--border);
   isolation: isolate;
 }
 .album-photo-wall .album-photo {
@@ -39,11 +43,11 @@
   width: 100%;
   height: 100%;
   object-fit: cover;
-  transition: transform 280ms cubic-bezier(.2, .65, .3, 1);
+  transition: transform var(--motion-page, 200ms) var(--ease-arrive, ease-out);
 }
 .album-photo-wall .album-caption {
   display: block;
-  padding: 8px 2px 0;
+  padding: 8px 3px 0;
 }
 .album-photo-wall .album-date-row,
 .album-photo-wall .album-source-link {
@@ -65,7 +69,7 @@
 }
 .album-photo-wall .album-position { flex: none; font-size: 11px; }
 .album-photo-wall .album-source-link {
-  min-height: 36px;
+  min-height: 40px;
   border-radius: 6px;
   color: var(--primary);
 }
@@ -75,7 +79,12 @@
   color: var(--text);
   font-size: 13px;
   line-height: 1.6;
-  font-weight: 500;
+  font-weight: 550;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 .album-photo-wall .album-source-action {
   display: inline-flex;
@@ -88,7 +97,7 @@
 .album-photo-wall .album-caption-arrow {
   width: 14px;
   height: 14px;
-  transition: transform 180ms ease;
+  transition: transform var(--motion-quick, 120ms) var(--ease-arrive, ease-out);
 }
 .album-photo-wall .album-open-cue,
 .album-photo-wall .album-video-mark {
@@ -110,8 +119,8 @@
   right: 9px;
   bottom: 9px;
   opacity: 0;
-  transform: translateY(5px);
-  transition: opacity 180ms ease, transform 180ms ease;
+  transform: translateY(3px);
+  transition: opacity var(--motion-quick, 120ms) ease, transform var(--motion-quick, 120ms) var(--ease-arrive, ease-out);
 }
 .album-photo-wall .album-open-cue .icon,
 .album-photo-wall .album-video-mark .icon { width: 14px; height: 14px; }
@@ -150,7 +159,7 @@
 }
 .album-photo-wall .album-source-link:is(:hover, :focus-visible) .album-caption-arrow { transform: translateX(2px); }
 @media (hover: hover) and (pointer: fine) {
-  .album-photo-wall .album-item:hover .album-photo { transform: scale(1.045); }
+  .album-photo-wall .album-item:hover .album-photo { transform: scale(1.035); }
   .album-photo-wall .album-item:hover .album-open-cue { opacity: 1; transform: none; }
 }
 @media (max-width: 1200px) {
@@ -158,8 +167,12 @@
 }
 @media (max-width: 760px) {
   .album-grid.album-photo-wall { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 22px 12px; }
-  .album-toolbar.album-collection-toolbar { margin-bottom: 20px; padding-bottom: 14px; }
-  .album-photo-wall .album-image-wrap { border-width: 4px; border-radius: 8px; }
+  .album-toolbar.album-collection-toolbar { gap: 8px; margin-bottom: 16px; padding-bottom: 12px; }
+  .album-toolbar.album-collection-toolbar .segmented { flex: 0 0 auto; margin-right: auto; }
+  .album-toolbar.album-collection-toolbar .segmented button { min-height: 44px; padding-inline: 10px; }
+  .album-toolbar.album-collection-toolbar .select-field { flex: 0 1 auto; min-width: 0; }
+  .album-toolbar.album-collection-toolbar .select-field input { width: 132px; max-width: 100%; min-height: 44px; }
+  .album-toolbar.album-collection-toolbar .text-button { min-height: 44px; }
   .album-photo-wall .album-caption { padding: 9px 1px 0; }
   .album-photo-wall .album-source-link { min-height: 44px; }
   .album-photo-wall .album-caption strong { font-size: 14px; }
