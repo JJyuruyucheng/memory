@@ -25,7 +25,11 @@ export function mediaDownloadName(value, type = 'image') {
 }
 
 export function mediaViewerMarkup({ file, title = '', date = '', index = 0, count = 1, entryId = '', linkToEntry = false }, base) {
-  const url = mediaViewerUrl(file?.url, base), video = file?.type === 'video';
+  const url = file?.pending || file?.unavailable ? '' : mediaViewerUrl(file?.url, base);
+  const video = file?.type === 'video';
+  const attachmentRetry = entryId && !file?.pending
+    ? `<button type="button" class="secondary" data-media-source-retry data-action="retry-media" data-id="${esc(entryId)}" data-media-id="${esc(file?.id)}" data-index="${index}"${url ? ' hidden' : ''}>重试附件</button>`
+    : '';
   const download = url ? `<a class="media-viewer-download" href="${esc(url)}" download="${esc(mediaDownloadName(file?.name, file?.type))}">${icon('download')}<span>下载</span></a>` : '';
   const entryLink = linkToEntry && entryId ? `<a class="media-viewer-post" href="#timeline?entry=${encodeURIComponent(entryId)}">查看原帖</a>` : '';
   const navigation = count > 1 ? `<div class="media-viewer-navigation" role="group" aria-label="切换附件">
@@ -33,10 +37,11 @@ export function mediaViewerMarkup({ file, title = '', date = '', index = 0, coun
     <button type="button" data-action="media" data-id="${esc(entryId)}" data-index="${index + 1}" aria-label="下一个附件" ${index === count - 1 ? 'disabled' : ''}>${icon('chevron')}</button>
   </div>` : '';
   const zoom = !video && url ? `<div class="media-viewer-zoom" role="group" aria-label="图片缩放"><button type="button" data-viewer-action="zoom-out" aria-label="缩小图片" disabled><span aria-hidden="true">−</span></button><output data-media-scale aria-label="缩放比例">100%</output><button type="button" data-viewer-action="zoom-in" aria-label="放大图片" disabled>${icon('plus')}</button><button type="button" class="media-viewer-fit" data-viewer-action="reset" disabled>适应</button></div>` : '';
+  const unavailable = file?.pending ? '正在加载附件…' : file?.error || '这份附件暂时无法显示。';
   return `<div class="media-viewer-caption"><strong>${esc(title || '日常的一帧')}</strong><small>${date ? `${esc(date)} · ` : ''}${index + 1} / ${count}</small></div>
-    <div class="media-viewer-stage ${video ? 'is-video' : ''}" data-media-stage ${video || !url ? '' : 'tabindex="0" role="region" aria-label="图片预览，可缩放和拖动"'}>${url ? video ? `<video controls playsinline preload="metadata" src="${esc(url)}"></video>` : `<div class="media-viewer-canvas"><img class="media-viewer-image" src="${esc(url)}" alt="${esc(file?.name || title || '回忆照片')}" draggable="false" /></div>` : '<p class="media-viewer-invalid">这份附件暂时无法显示。</p>'}</div>
+    <div class="media-viewer-stage ${video && url ? 'is-video' : ''}" data-media-stage ${video || !url ? '' : 'tabindex="0" role="region" aria-label="图片预览，可缩放和拖动"'}>${url ? video ? `<video controls playsinline preload="metadata" src="${esc(url)}"></video>` : `<div class="media-viewer-canvas"><img class="media-viewer-image" src="${esc(url)}" alt="${esc(title ? `《${title}》的照片` : '回忆照片')}" draggable="false" /></div>` : `<p class="media-viewer-invalid" role="status">${esc(unavailable)}</p>`}</div>
     ${zoom || download || entryLink || navigation ? `<div class="media-viewer-toolbar">${zoom}${navigation}<div class="media-viewer-links">${download}${entryLink}</div></div>` : ''}
-    ${!video && url ? '<div class="media-viewer-status" role="status"><span data-media-message>正在准备缩放…</span><button type="button" data-viewer-action="retry" hidden>重试</button></div>' : ''}`;
+    ${url || attachmentRetry ? `<div class="media-viewer-status" role="status"${video && url ? ' hidden' : ''}><span data-media-message>${!video && url ? '正在准备缩放…' : ''}</span>${url && !video ? '<button type="button" data-viewer-action="retry" hidden>重试缩放</button>' : ''}${attachmentRetry}</div>` : ''}`;
 }
 
 const loadPanzoom = () => loadLocalScript({ url: new URL('../assets/panzoom-4.6.2.js', import.meta.url), read: () => typeof globalThis.Panzoom === 'function' ? globalThis.Panzoom : null, label: '图片缩放组件' });
@@ -47,15 +52,22 @@ export function mountMediaViewer(root, { load = loadPanzoom, window: view = glob
   const stage = root?.querySelector('[data-media-stage]'), canvas = root?.querySelector('.media-viewer-canvas'), image = root?.querySelector('.media-viewer-image'), video = root?.querySelector('video');
   const output = root?.querySelector('[data-media-scale]'), status = root?.querySelector('.media-viewer-status');
   const message = root?.querySelector('[data-media-message]'), retry = root?.querySelector('[data-viewer-action="retry"]');
+  const sourceRetry = root?.querySelector('[data-media-source-retry]');
   const controls = [...(root?.querySelectorAll('[data-viewer-action]:not([data-viewer-action="retry"])') || [])];
   let destroyed = false, panzoom, loading = false, observer, imageReady = Boolean(image?.complete && image.naturalWidth > 0);
   const current = () => !destroyed && root?.isConnected;
   const motion = () => !view?.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
-  const inform = (text = '', canRetry = false) => {
+  const inform = (text = '', canRetry = false, retryAttachment = false) => {
     if (!current()) return;
     if (status) status.hidden = !text;
     if (message) message.textContent = text;
     if (retry) retry.hidden = !canRetry;
+    if (sourceRetry) sourceRetry.hidden = !retryAttachment;
+  };
+  const sourceFailed = () => {
+    imageReady = false;
+    controls.forEach(button => { button.disabled = true; });
+    inform(video ? '视频暂时无法播放。' : '这张图片暂时无法显示。', false, true);
   };
   const update = () => {
     if (!current() || !panzoom) return;
@@ -74,7 +86,7 @@ export function mountMediaViewer(root, { load = loadPanzoom, window: view = glob
     loading = true; inform('正在准备缩放…');
     try {
       const Panzoom = await load();
-      if (!current()) return;
+      if (!current() || !imageReady) return;
       // A full-stage target keeps focal zoom correct even for a very narrow, centered screenshot.
       panzoom = Panzoom(canvas, { canvas: true, minScale: 1, maxScale: maxScale(), startScale: 1, panOnlyWhenZoomed: true, pinchAndPan: true, touchAction: 'none', cursor: 'grab', step: .3, duration: 160 });
       canvas.addEventListener('panzoomchange', update, { signal });
@@ -108,15 +120,13 @@ export function mountMediaViewer(root, { load = loadPanzoom, window: view = glob
   };
   if (image && canvas && stage) {
     image.addEventListener('load', () => { imageReady = image.naturalWidth > 0; start(); }, { signal });
-    image.addEventListener('error', () => { imageReady = false; inform('图片暂时无法显示，可尝试下载。', true); }, { signal });
+    image.addEventListener('error', sourceFailed, { signal });
     root.addEventListener('click', event => {
       const button = event.target.closest?.('[data-viewer-action]');
       if (!button || !root.contains(button)) return;
       const action = button.dataset.viewerAction;
-      if (action === 'retry') {
-        if (imageReady) start();
-        else { const source = image.getAttribute('src'); image.removeAttribute('src'); image.setAttribute('src', source); inform('正在加载图片…'); }
-      } else if (panzoom) {
+      if (action === 'retry') start();
+      else if (panzoom) {
         if (action === 'zoom-in') panzoom.zoomIn({ animate: motion() });
         if (action === 'zoom-out') panzoom.zoomOut({ animate: motion() });
         if (action === 'reset') reset();
@@ -124,6 +134,11 @@ export function mountMediaViewer(root, { load = loadPanzoom, window: view = glob
       }
     }, { signal });
     if (imageReady) start();
+    else if (image.complete) sourceFailed();
+  }
+  if (video) {
+    video.addEventListener('error', sourceFailed, { signal });
+    if (video.error) sourceFailed();
   }
   return {
     destroy() {

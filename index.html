@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#f5f7f3" />
     <meta name="description" content="朝夕，收藏两个人的日常与重要时刻。" />
+    <meta name="robots" content="noindex, nofollow" />
     <meta name="referrer" content="same-origin" />
     <title>朝夕 · 我们的记忆</title>
     <link rel="icon" type="image/png" sizes="64x64" href="./assets/app-cat-head-64.png" />
@@ -15,7 +16,9 @@
   </head>
   <body>
     <a class="skip-link" href="#main-content">跳到回忆内容</a>
-    <div id="app"><main class="boot"><img src="./assets/mark.svg" alt="" width="48" height="48" /><h1>朝夕</h1><p>正在翻开我们的记忆…</p></main></div>
+    <div id="app"><main class="boot"><img src="./assets/mark.svg" alt="" width="48" height="48" /><h1>朝夕</h1><p id="boot-status" role="status">正在翻开我们的记忆…</p>
+      <div class="boot-skeleton" aria-hidden="true"><span></span><span></span><span></span></div>
+    </main></div>
     <div id="modal-root"></div>
     <div id="assistant-root"></div>
     <div id="bgm-root"></div>

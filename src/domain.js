@@ -185,6 +185,7 @@ export function filterEntries(entries, filters = {}) {
     if (filters.authorId && filters.authorId !== 'all' && entry.authorId !== filters.authorId) return false;
     if (filters.favoritesOnly && (!filters.userId || !entry.favoriteBy?.includes(filters.userId))) return false;
     if (filters.month && dayKey(entry.occurredAt).slice(0, 7) !== filters.month) return false;
+    if (filters.imagesOnly && !entry.media?.some(item => item.type === 'image')) return false;
     if (tag && (!Array.isArray(entry.tags) || !entry.tags.some(value => typeof value === 'string' && value.trim() === tag))) return false;
     if (query && !`${entry.title ?? ''}\n${entry.content ?? ''}\n${(entry.tags ?? []).join(' ')}`.toLocaleLowerCase('zh-CN').includes(query)) return false;
     return true;

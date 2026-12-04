@@ -4,14 +4,21 @@ import { mountLoginVerification } from '../src/login-controller.js';
 
 async function mount(t, { busy = false, renderError } = {}) {
   const previous = globalThis.turnstile;
-  const submit = { disabled: true };
-  const status = { textContent: '' };
-  const retry = { hidden: true, addEventListener() {} };
-  const container = {};
-  let callbacks;
+  const ownerDocument = { activeElement: null };
+  const element = props => {
+    const result = { ownerDocument, ...props, focus() { ownerDocument.activeElement = this; } };
+    return result;
+  };
+  const attrs = new Map();
+  const submit = element({ disabled: true, setAttribute(name, value) { attrs.set(name, value); } });
+  const status = element({ id: 'verification-status', textContent: '' });
+  let retryClick;
+  const retry = element({ hidden: true, addEventListener(event, handler) { assert.equal(event, 'click'); retryClick = handler; } });
+  const container = element();
+  const renders = [];
   const removed = [];
   globalThis.turnstile = {
-    render(target, options) { assert.equal(target, container); callbacks = options; if (renderError) options['error-callback'](renderError); return 'widget-fixture'; },
+    render(target, options) { assert.equal(target, container); renders.push(options); if (renderError) options['error-callback'](renderError); return 'widget-fixture'; },
     remove(widget) { removed.push(widget); },
     reset() {},
   };
@@ -23,8 +30,8 @@ async function mount(t, { busy = false, renderError } = {}) {
   });
   t.after(() => { control.destroy(); if (previous === undefined) delete globalThis.turnstile; else globalThis.turnstile = previous; });
   await new Promise(resolve => setImmediate(resolve));
-  assert.ok(callbacks);
-  return { control, callbacks, submit, status, retry, removed };
+  assert.equal(renders.length, 1);
+  return { control, callbacks: renders[0], submit, status, retry, removed, attrs, renders, container, ownerDocument, retryClick };
 }
 
 test('验证码连接错误保留诊断编号并撤销先前通过的 token，不能降级登录', async t => {
@@ -36,7 +43,7 @@ test('验证码连接错误保留诊断编号并撤销先前通过的 token，�
   assert.equal(fixture.control.getToken(), '');
   assert.equal(fixture.submit.disabled, true);
   assert.equal(fixture.retry.hidden, false);
-  assert.equal(fixture.status.textContent, '安全验证连接失败，请检查网络后重新加载。（错误码：200500）');
+  assert.equal(fixture.status.textContent, '安全验证连接失败。请换一个网络重试，并检查浏览器扩展是否拦截了验证。（错误码：200500）');
 });
 
 test('组件初始化时立即报告的连接错误不会被默认提示覆盖', async t => {
@@ -104,4 +111,53 @@ test('验证码通过仍尊重登录忙碌状态，卸载后旧回调不能恢�
   fixture.callbacks.callback('late-token');
   assert.equal(fixture.control.getToken(), '');
   assert.deepEqual(fixture.removed, ['widget-fixture']);
+});
+
+test('重试仅启动一个新组件，回收旧回调，并保留键盘路径', async t => {
+  const fixture = await mount(t);
+  assert.equal(fixture.attrs.get('aria-describedby'), 'verification-status');
+  assert.match(fixture.status.textContent, /通过后可提交/);
+  fixture.callbacks['error-callback']('200500');
+  fixture.retry.focus();
+  fixture.retryClick();
+  fixture.retryClick();
+  fixture.callbacks.callback('fixture-removed-widget-result');
+  fixture.callbacks['error-callback']('110200');
+  assert.equal(fixture.control.getToken(), '');
+  assert.equal(fixture.submit.disabled, true);
+  assert.match(fixture.status.textContent, /正在准备/);
+  assert.equal(fixture.ownerDocument.activeElement, fixture.status);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(fixture.renders.length, 2);
+  assert.deepEqual(fixture.removed, ['widget-fixture']);
+  assert.equal(fixture.ownerDocument.activeElement, fixture.container);
+  fixture.renders[1].callback('');
+  assert.match(fixture.status.textContent, /未返回有效结果/);
+  assert.equal(fixture.submit.disabled, true);
+  fixture.renders[1].callback('fixture-current-widget-result');
+  assert.equal(fixture.submit.disabled, false);
+  assert.equal(fixture.retry.hidden, true);
+});
+
+test('浏览器不受支持时给出可执行指引并保留重试', async t => {
+  const fixture = await mount(t);
+  fixture.callbacks.callback('fixture-success-token');
+  fixture.callbacks['unsupported-callback']();
+  assert.equal(fixture.control.getToken(), '');
+  assert.match(fixture.status.textContent, /浏览器不支持.*Chrome/);
+  assert.equal(fixture.submit.disabled, true);
+  assert.equal(fixture.retry.hidden, false);
+});
+
+test('验证等待较久时提供手动重试，当前组件仍可完成验证', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const fixture = await mount(t);
+  t.mock.timers.tick(20_000);
+  assert.match(fixture.status.textContent, /验证还在进行/);
+  assert.equal(fixture.retry.hidden, false);
+  assert.equal(fixture.submit.disabled, true);
+  assert.equal(fixture.renders.length, 1);
+  fixture.callbacks.callback('fixture-current-widget-result');
+  assert.equal(fixture.submit.disabled, false);
+  assert.equal(fixture.retry.hidden, true);
 });

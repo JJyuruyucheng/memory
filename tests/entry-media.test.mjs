@@ -2,11 +2,12 @@ import test from 'node:test';
 
 test('无法下载的单个附件显示提示且不生成空原图请求，保留其他照片索引', () => {
   const html = renderEntryMedia({ id: 'memory', media: [
-    { type: 'image', name: '缺失的照片', unavailable: true, url: '' },
+    { id: 'missing', type: 'image', name: '缺失的照片', unavailable: true, url: '' },
     { type: 'image', name: '仍可打开', url: 'blob:ok' },
   ] }, escapeHtml);
   assert.match(html, /附件暂时无法加载/);
   assert.ok(!html.includes('src=""'));
+  assert.match(html, /data-action="retry-media" data-id="memory" data-index="0" data-media-id="missing"/);
   assert.match(html, /data-index="1"/);
 });
 import assert from 'node:assert/strict';
@@ -53,8 +54,17 @@ test('空附件不渲染网格，作者内容转义并继续使用原有 URL 安
   const urls = [];
   const html = renderEntryMedia({ id: '" onclick="alert(1)', title: '<script>', media: [{ type: 'image', name: '"><script>', url: 'unsafe:example' }] }, value => { urls.push(value); return ''; });
   assert.deepEqual(urls, ['unsafe:example']);
-  assert.match(html, /src=""/);
+  assert.doesNotMatch(html, /\bsrc=/);
+  assert.match(html, /data-action="retry-media"/);
   assert.ok(html.includes('&quot; onclick=&quot;alert(1)'));
   assert.ok(html.includes('&lt;script&gt;'));
   assert.ok(!html.includes('<script>'));
+});
+
+test('延迟加载时保留附件身份和顺序，并且没有原图请求', () => {
+  const html = renderEntryMedia(entry([{ id: 'api-file', type: 'image', name: '待加载', url: '', pending: true }]), escapeHtml);
+  assert.match(html, /data-entry-media-slot data-entry-id="memory-1" data-media-index="0" data-media-id="api-file"/);
+  assert.match(html, /data-action="media" data-id="memory-1" data-index="0" data-media-id="api-file" data-media-pending/);
+  assert.match(html, /正在加载附件/);
+  assert.doesNotMatch(html, /\bsrc=|data-action="retry-media"/);
 });

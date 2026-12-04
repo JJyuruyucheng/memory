@@ -59,7 +59,7 @@ export function createSupabaseProvider(config = {}) {
   const limits = { maxImages: 9, maxFileBytes: MAX_FILE_BYTES };
   const urlAPI = config.urlAPI || globalThis.URL;
   const state = { mode: 'live', backend: 'supabase', currentUser: null, users: [], entries: [], settings: clone(DEFAULT_SETTINGS) };
-  const rawEntries = new Map(), rawMedia = new Map(), mediaCache = new Map(), authTasks = new Set();
+  const rawEntries = new Map(), rawMedia = new Map(), mediaCache = new Map(), mediaRequests = new Map(), authTasks = new Set();
   let generation = 0, sessionController = new AbortController(), queue = Promise.resolve();
   let loginAttempt = null, logoutPromise = null, initAttempt = null, disposed = false, mayRestore = true, authIdentity = null;
   const now = () => toUtcIso(config.now?.() ?? new Date());
@@ -75,7 +75,7 @@ export function createSupabaseProvider(config = {}) {
   function clearLocal() {
     generation++; authIdentity = null; sessionController.abort(); sessionController = new AbortController(); rawEntries.clear(); rawMedia.clear();
     for (const cached of mediaCache.values()) urlAPI.revokeObjectURL(cached.url);
-    mediaCache.clear(); state.currentUser = null; state.users.splice(0); state.entries.splice(0);
+    mediaCache.clear(); mediaRequests.clear(); state.currentUser = null; state.users.splice(0); state.entries.splice(0);
     for (const key of Object.keys(state.settings)) delete state.settings[key];
     Object.assign(state.settings, clone(DEFAULT_SETTINGS));
   }
@@ -147,24 +147,72 @@ export function createSupabaseProvider(config = {}) {
     if (!raw || id(raw.entryId) !== entry.id || id(raw.authorId) !== entry.authorId || !knownUsers.has(id(raw.uploadedBy)) || !['pending', 'ready', 'retired'].includes(raw.status) || typeof raw.attached !== 'boolean' || !Number.isInteger(raw.position) || raw.position < 0 || !ALLOWED_FILE_TYPES[raw.mimeType] || ALLOWED_FILE_TYPES[raw.mimeType] !== raw.type || !Number.isSafeInteger(raw.size) || raw.size <= 0 || raw.size > MAX_FILE_BYTES || raw.storagePath !== `${entry.authorId}/${entry.id}/${id(raw.id)}` || typeof raw.name !== 'string') throw invalid('服务器返回了无效的私有媒体登记，已停止读取。');
     return raw;
   }
-  async function hydrateMedia(raw, expected) {
+  function cachedMedia(raw) {
+    if (!raw) return;
+    const cached = mediaCache.get(raw.id);
+    if (cached?.path === raw.storagePath && cached.blob.size === raw.size && cached.blob.type === raw.mimeType) return cached;
+  }
+  function attachment(raw, presentation) {
+    return { id: raw.id, type: raw.type, name: raw.name, size: raw.size, url: '', ...presentation };
+  }
+  function deferredAttachment(raw) {
+    const cached = cachedMedia(raw);
+    return attachment(raw, cached ? { url: cached.url } : { pending: true });
+  }
+  async function hydrateMedia(raw, expected, { retry = false, stillAttached } = {}) {
     requireSession(expected);
-    let cached = mediaCache.get(raw.id);
-    try { if (!cached || cached.path !== raw.storagePath) {
+    let cached = cachedMedia(raw);
+    if (cached && !retry) return attachment(raw, { url: cached.url });
+    try {
       const blob = await result(client.storage.from(bucket).download(raw.storagePath, {}, { signal: sessionController.signal, cache: 'no-store' }), expected, { fallback: '私有附件下载失败，已停止加载，避免遗漏原图。' });
-      if (!(blob instanceof Blob) || !blob.size || blob.size !== raw.size || blob.type !== raw.mimeType || !ALLOWED_FILE_TYPES[blob.type]) throw invalid('附件大小或类型与登记不符，已停止显示。');
       requireSession(expected);
+      if (stillAttached && !stillAttached()) return null;
+      if (!(blob instanceof Blob) || !blob.size || blob.size !== raw.size || blob.type !== raw.mimeType || !ALLOWED_FILE_TYPES[blob.type]) throw invalid('附件大小或类型与登记不符，已停止显示。');
       const url = urlAPI.createObjectURL(blob);
-      if (cached) urlAPI.revokeObjectURL(cached.url);
-      cached = { blob, url, path: raw.storagePath }; mediaCache.set(raw.id, cached);
-    } } catch (error) {
+      const previous = mediaCache.get(raw.id);
+      if (previous) urlAPI.revokeObjectURL(previous.url);
+      cached = { blob, url, path: raw.storagePath };
+      mediaCache.set(raw.id, cached);
+    } catch (error) {
       requireSession(expected);
       if (error.code === 'UNAUTHENTICATED') throw error;
+      if (stillAttached && !stillAttached()) return null;
+      if (retry && cached && mediaCache.get(raw.id) === cached) {
+        urlAPI.revokeObjectURL(cached.url);
+        mediaCache.delete(raw.id);
+      }
       // Preserve the attachment identity for repair/removal. Export must reject
       // missing bytes instead of silently claiming a complete backup.
-      return { id: raw.id, type: raw.type, name: raw.name, size: raw.size, url: '', unavailable: true, error: error.code === 'NETWORK' ? '附件服务连接失败或超时，请检查网络后重试。' : error.code === 'FORBIDDEN' ? '当前账号无法读取此附件，请刷新核对权限。' : '附件暂时无法读取，请重试或由作者检查原文件。' };
+      return attachment(raw, { unavailable: true, error: error.code === 'NETWORK' ? '附件服务连接失败或超时，请检查网络后重试。' : error.code === 'FORBIDDEN' ? '当前账号无法读取此附件，请刷新核对权限。' : '附件暂时无法读取，请重试或由作者检查原文件。' });
     }
-    return { id: raw.id, type: raw.type, name: raw.name, size: raw.size, url: cached.url };
+    return attachment(raw, { url: cached.url });
+  }
+  async function loadAttachment(entryId, mediaId, { retry = false } = {}) {
+    const expected = generation;
+    requireUser(expected);
+    const raw = rawMedia.get(mediaId);
+    if (!raw || raw.entryId !== entryId) return null;
+    const liveMedia = () => {
+      const registered = rawMedia.get(mediaId);
+      if (registered?.storagePath !== raw.storagePath || registered.mimeType !== raw.mimeType || registered.size !== raw.size) return null;
+      return state.entries.find(entry => entry.id === entryId)?.media ?? null;
+    };
+    const current = () => liveMedia()?.some(media => media.id === mediaId);
+    if (!current()) return null;
+    const existing = mediaRequests.get(mediaId);
+    if (existing) return existing;
+    const pending = (async () => {
+      const loaded = await hydrateMedia(raw, expected, { retry, stillAttached: current });
+      requireUser(expected);
+      const list = liveMedia(), index = list?.findIndex(media => media.id === mediaId) ?? -1;
+      if (!loaded || index < 0) return null;
+      list[index] = loaded;
+      return loaded;
+    })();
+    mediaRequests.set(mediaId, pending);
+    try { return await pending; } finally {
+      if (mediaRequests.get(mediaId) === pending) mediaRequests.delete(mediaId);
+    }
   }
   async function loadState(expected, userId, retryMissingParent = true) {
     requireIdentity(expected, id(userId));
@@ -193,7 +241,7 @@ export function createSupabaseProvider(config = {}) {
       if (!knownUsers.has(id(raw.authorId))) throw invalid();
       const purge = raw.purgeRequestedAt ? { purgeRequestedAt: date(raw.purgeRequestedAt) } : {};
       const attachments = purge.purgeRequestedAt ? [] : media.filter(value => value.entryId === raw.id).map(value => mediaRow(value, raw, knownUsers)).filter(value => value.status === 'ready' && value.attached).sort((a, b) => a.position - b.position || a.id.localeCompare(b.id));
-      const entry = { id: id(raw.id), authorId: id(raw.authorId), type: raw.type, title: raw.title, content: raw.content, occurredAt: date(raw.occurredAt), mood: raw.mood, tags: raw.tags, createdAt: date(raw.createdAt), updatedAt: date(raw.updatedAt), deletedAt: raw.deletedAt === null ? null : date(raw.deletedAt), media: await mapLimit(attachments, 3, value => hydrateMedia(value, expected)), comments: [], reactionBy: [], favoriteBy: [] };
+      const entry = { id: id(raw.id), authorId: id(raw.authorId), type: raw.type, title: raw.title, content: raw.content, occurredAt: date(raw.occurredAt), mood: raw.mood, tags: raw.tags, createdAt: date(raw.createdAt), updatedAt: date(raw.updatedAt), deletedAt: raw.deletedAt === null ? null : date(raw.deletedAt), media: config.deferMedia ? attachments.map(deferredAttachment) : await mapLimit(attachments, 3, value => hydrateMedia(value, expected)), comments: [], reactionBy: [], favoriteBy: [] };
       Object.assign(entry, purge);
       // An interrupted file-only upload may leave an empty note placeholder.
       // It must remain readable/deletable; normal saves still use validateEntry.
@@ -217,7 +265,9 @@ export function createSupabaseProvider(config = {}) {
     state.entries.splice(0, state.entries.length, ...hydrated.sort((a, b) => Date.parse(b.occurredAt) - Date.parse(a.occurredAt)));
     Object.assign(state.settings, settings); rawEntries.clear(); rows.forEach(value => rawEntries.set(value.id, value)); rawMedia.clear(); media.forEach(value => rawMedia.set(value.id, value));
     const used = new Set(hydrated.flatMap(value => value.media.map(item => item.id)));
-    for (const [key, cached] of mediaCache) if (!used.has(key)) { urlAPI.revokeObjectURL(cached.url); mediaCache.delete(key); }
+    for (const [key, cached] of mediaCache) if (!used.has(key) || !cachedMedia(rawMedia.get(key))) {
+      urlAPI.revokeObjectURL(cached.url); mediaCache.delete(key);
+    }
     return state;
   }
   function findEntry(entryId, expected, { editable = false, allowDeleted = false } = {}) {
@@ -241,10 +291,58 @@ export function createSupabaseProvider(config = {}) {
     await result(client.storage.from(bucket).remove([raw.storagePath]), expected);
     await result(query(client.rpc('discard_media', { p_media_id: raw.id })), expected, { allowNull: true });
   }
+  async function startNewEntry(patch, requestId, authorId, expected) {
+    try {
+      const payload = requestId ? { id: requestId, ...patch } : patch;
+      return await result(query(client.from('entries').insert(payload).select('*').single()), expected);
+    } catch (error) {
+      if (!requestId || error.code !== 'CONFLICT') throw error;
+      const row = await result(query(client.from('entries').select('*').eq('id', requestId)
+        .eq('authorId', authorId).maybeSingle()), expected, { allowNull: true });
+      if (!row || row.id !== requestId || row.authorId !== authorId || row.deletedAt !== null) throw error;
+      if (row.status === 'published') return row;
+      if (row.status !== 'draft' || typeof row.updatedAt !== 'string') throw invalid();
+      // Preserve the last reader's draft version if a second tab is publishing it.
+      const updated = await result(query(client.from('entries').update(patch).eq('id', requestId)
+        .eq('authorId', authorId).eq('status', 'draft').eq('updatedAt', row.updatedAt).select('*').maybeSingle()), expected, { allowNull: true });
+      if (!updated) throw error;
+      return updated;
+    }
+  }
+  async function reconcilePublication(requestId, authorId, patch, orderedFiles, expected) {
+    const conflict = (message = '这次发布已有一条记录，但本次内容或附件不同。请先回时光线核对原记录。') => {
+      const error = new SupabaseProviderError(message, 'CONFLICT', 409);
+      error.entryId = requestId;
+      return error;
+    };
+    await loadState(expected, authorId);
+    const entry = state.entries.find(item => item.id === requestId && item.authorId === authorId && !item.deletedAt);
+    if (!entry || entry.media.length !== orderedFiles.length || Object.entries(patch).some(([key, value]) =>
+      key === 'tags' ? JSON.stringify(entry.tags) !== JSON.stringify(value) : entry[key] !== value)) throw conflict();
+    for (const [index, file] of orderedFiles.entries()) {
+      const saved = entry.media[index];
+      if (saved.name !== String(file.name || '未命名附件') || saved.size !== file.size) throw conflict();
+      if (!mediaCache.has(saved.id)) await loadAttachment(entry.id, saved.id);
+      const original = mediaCache.get(saved.id)?.blob;
+      if (!original) throw conflict('记录已经发布，原附件暂未能核对。请先回时光线检查原记录。');
+      if (original.type !== file.type) throw conflict();
+      for (let offset = 0; offset < file.size; offset += 1024 * 1024) {
+        const end = Math.min(offset + 1024 * 1024, file.size);
+        const [left, right] = await Promise.all([original.slice(offset, end).arrayBuffer(), file.slice(offset, end).arrayBuffer()]);
+        requireIdentity(expected, authorId);
+        const expectedBytes = new Uint8Array(left);
+        if (new Uint8Array(right).some((byte, i) => byte !== expectedBytes[i])) throw conflict();
+      }
+    }
+    return entry;
+  }
   async function saveEntry(input, files, expected) {
     const user = requireUser(expected);
     if (!input || typeof input !== 'object' || !Array.isArray(files)) throw new SupabaseProviderError('记录或附件格式无效。', 'VALIDATION');
     const existing = input.id ? findEntry(input.id, expected, { editable: true }) : null;
+    const providedId = existing ? undefined : input.requestId;
+    if (providedId !== undefined && (typeof providedId !== 'string' || !UUID.test(providedId))) throw new SupabaseProviderError('发布编号无效，请重新打开编辑器。', 'VALIDATION');
+    const requestId = providedId?.toLowerCase();
     if (existing && input.updatedAt !== undefined && input.updatedAt !== existing.updatedAt) throw new SupabaseProviderError('记录版本已变化，请刷新后再修改。', 'CONFLICT', 409);
     let kept = existing?.media ?? [];
     if (input.media !== undefined) {
@@ -264,9 +362,12 @@ export function createSupabaseProvider(config = {}) {
     const patch = { type: candidate.type, title: candidate.title.trim(), content: candidate.content.trim(), occurredAt: toUtcIso(candidate.occurredAt), mood: candidate.mood, tags: [...new Set(candidate.tags.map(value => value.trim()).filter(Boolean))] };
     let publicationAttempted = false; const addedMedia = [];
     try {
-    const row = existing ? await patchEntry(existing, patch, expected) : await result(query(client.from('entries').insert(patch).select('*').single()), expected);
+    const row = existing ? await patchEntry(existing, patch, expected) : await startNewEntry(patch, requestId, user.id, expected);
     const entryId = id(row.id), authorId = existing?.authorId ?? user.id;
-    if (row.authorId !== authorId) throw invalid();
+    if (row.authorId !== authorId || (requestId && entryId !== requestId)) throw invalid();
+    if (requestId && row.status === 'published') {
+      return await reconcilePublication(requestId, authorId, patch, resolveAttachmentOrder(order, [], files), expected);
+    }
     const remove = value => removeMedia({ id: value.id, storagePath: `${authorId}/${entryId}/${value.id}` }, expected);
     for (const file of files) {
         const reserved = await result(query(client.rpc('reserve_media', { p_entry_id: entryId, p_name: String(file.name || '未命名附件'), p_mime_type: file.type, p_size: file.size })), expected);
@@ -323,10 +424,12 @@ export function createSupabaseProvider(config = {}) {
     await loadState(expected, user.id);
     const entries = clone(state.entries.filter(value => scope === 'all' || value.authorId === user.id));
     for (const entry of entries) for (const media of entry.media) {
+      if (config.deferMedia && !mediaCache.has(media.id)) await loadAttachment(entry.id, media.id);
+      requireUser(expected);
       const cached = mediaCache.get(media.id); if (!cached) throw new SupabaseProviderError('导出缺少媒体文件，请刷新重试。', 'MISSING_MEDIA');
       const bytes = new Uint8Array(await cached.blob.arrayBuffer()); requireUser(expected); let binary = '';
       for (let offset = 0; offset < bytes.length; offset += 8192) binary += String.fromCharCode(...bytes.subarray(offset, offset + 8192));
-      delete media.url; media.data = btoa(binary); media.mimeType = cached.blob.type;
+      delete media.url; delete media.pending; media.data = btoa(binary); media.mimeType = cached.blob.type;
     }
     requireUser(expected);
     return new Blob([JSON.stringify({ format: 'chaoxi-memory', version: 1, mode: 'live', backend: 'supabase', mediaEncoding: 'base64', exportedAt: now(), scope, users: clone(state.users), settings: clone(state.settings), entries }, null, 2)], { type: 'application/json;charset=utf-8' });
@@ -358,6 +461,7 @@ export function createSupabaseProvider(config = {}) {
   });
   return {
     ...points,
+    loadAttachment,
     async loadMusic({ signal, revision, scope = 'site' } = {}) {
       const expected = generation;
       requireUser(expected);

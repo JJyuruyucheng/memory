@@ -42,6 +42,17 @@ test('preview escapes user metadata and omits media/download sources for rejecte
   assert.ok(!video.includes('data-viewer-action="zoom-in"'));
 });
 
+test('pending preview has no source, and download failures can retry their original attachment', () => {
+  const file = { id: 'media-3', type: 'image', url: '', name: '附件' };
+  const pending = mediaViewerMarkup({ file: { ...file, pending: true }, entryId: 'entry-1', index: 2 }, base);
+  assert.match(pending, /正在加载附件/);
+  assert.doesNotMatch(pending, /data-action="retry-media"|\bsrc=/);
+  const failed = mediaViewerMarkup({ file: { ...file, unavailable: true, error: '网络暂不可用' }, entryId: 'entry-1', index: 2 }, base);
+  assert.match(failed, /网络暂不可用/);
+  assert.match(failed, /data-action="retry-media" data-id="entry-1" data-media-id="media-3" data-index="2"/);
+  assert.doesNotMatch(failed, /\bsrc=/);
+});
+
 class Element extends EventTarget {
   constructor(values = {}) { super(); Object.assign(this, { isConnected: true, dataset: {}, style: {}, clientWidth: 400, clientHeight: 500, attrs: new Map() }, values); }
   getAttribute(name) { return this.attrs.get(name); }
@@ -50,11 +61,11 @@ class Element extends EventTarget {
 }
 function fixture({ video = false } = {}) {
   const image = video ? null : new Element({ complete: true, naturalWidth: 1080, naturalHeight: 20000, clientWidth: 27, clientHeight: 500 });
-  const stage = new Element(), canvas = video ? null : new Element(), output = new Element(), status = new Element(), message = new Element(), retry = new Element();
+  const stage = new Element(), canvas = video ? null : new Element(), output = new Element(), status = new Element(), message = new Element(), retry = new Element(), sourceRetry = new Element({ hidden: true });
   const controls = ['zoom-in', 'zoom-out', 'reset'].map(action => new Element({ dataset: { viewerAction: action }, disabled: true }));
   const movie = video ? new Element({ paused: 0, loaded: 0, pause() { this.paused++; }, load() { this.loaded++; } }) : null;
   if (movie) movie.setAttribute('src', 'blob:https://memory.example/video');
-  const nodes = new Map([['[data-media-stage]', stage], ['.media-viewer-canvas', canvas], ['.media-viewer-image', image], ['video', movie], ['[data-media-scale]', output], ['.media-viewer-status', status], ['[data-media-message]', message], ['[data-viewer-action="retry"]', retry]]);
+  const nodes = new Map([['[data-media-stage]', stage], ['.media-viewer-canvas', canvas], ['.media-viewer-image', image], ['video', movie], ['[data-media-scale]', output], ['.media-viewer-status', status], ['[data-media-message]', message], ['[data-viewer-action="retry"]', retry], ['[data-media-source-retry]', sourceRetry]]);
   const root = new Element({ querySelector: selector => nodes.get(selector), querySelectorAll: () => controls, contains: element => [...nodes.values(), ...controls].includes(element) });
   const record = { creates: 0, wheels: 0, destroyed: 0, resetStyles: 0, observed: 0, disconnected: 0 };
   let options, scale = 1, pan = { x: 0, y: 0 };
@@ -66,7 +77,7 @@ function fixture({ video = false } = {}) {
     pan(x, y) { pan = { x, y }; },
   }; };
   const window = { matchMedia: () => ({ matches: true }), ResizeObserver: class { observe() { record.observed++; } disconnect() { record.disconnected++; } } };
-  return { root, image, movie, stage, canvas, status, message, retry, output, record, Panzoom, window, controls, options: () => options, setTransform: (nextScale, x, y) => { scale = nextScale; pan = { x, y }; }, pan: () => pan };
+  return { root, image, movie, stage, canvas, status, message, retry, sourceRetry, output, record, Panzoom, window, controls, options: () => options, setTransform: (nextScale, x, y) => { scale = nextScale; pan = { x, y }; }, pan: () => pan };
 }
 const flush = async () => { await Promise.resolve(); await Promise.resolve(); };
 
@@ -76,6 +87,20 @@ test('closing before the optional library resolves prevents stale initialization
   viewer.destroy(); resolve(f.Panzoom); await flush();
   assert.equal(f.record.creates, 0);
   assert.equal(f.record.observed, 0);
+});
+
+test('image and video browser errors reveal the source retry rather than the zoom retry', async () => {
+  for (const video of [false, true]) {
+    const f = fixture({ video });
+    const viewer = mountMediaViewer(f.root, { load: async () => f.Panzoom, window: f.window });
+    (f.movie || f.image).dispatchEvent(new Event('error'));
+    await flush();
+    assert.equal(f.sourceRetry.hidden, false);
+    assert.equal(f.retry.hidden, true);
+    assert.equal(f.status.hidden, false);
+    assert.equal(f.record.creates, 0);
+    viewer.destroy();
+  }
 });
 
 test('long screenshot zoom, added listeners and observers clean up once without revoking the source', async () => {

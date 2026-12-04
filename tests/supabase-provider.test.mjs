@@ -29,7 +29,7 @@ test('个人资料只更新自己可编辑的字段，并同步当前账号与�
 
 // A narrow SDK boundary fixture, not a second provider. It enforces server
 // ownership, immutable fields and reservation/upload/finalization sequencing.
-function fixture({ before = async () => {}, author = U1, initialMedia = false, profiles: customProfiles, onSessionChanged, initialSessionUserId = null, denySettings = false, enforceEntryVisibility = false } = {}) {
+function fixture({ before = async () => {}, after = async () => {}, author = U1, initialMedia = false, deferMedia = false, profiles: customProfiles, onSessionChanged, initialSessionUserId = null, denySettings = false, enforceEntryVisibility = false } = {}) {
   const calls = [], listeners = new Set(), urls = [], revoked = [];
   let session = initialSessionUserId ? { access_token: 'never-export-restored-jwt', user: { id: initialSessionUserId } } : null, serial = 10, tick = 0;
   const generated = prefix => `${prefix}0000000-0000-4000-8000-${String(++serial).padStart(12, '0')}`;
@@ -79,10 +79,12 @@ function fixture({ before = async () => {}, author = U1, initialMedia = false, p
         if (['profiles', 'media'].includes(this.table)) return { data: null, error: { code: '42501', status: 403 } };
         if (this.table === 'entries') {
           assert.equal(payload.authorId, undefined, 'author identity is assigned by the database');
-          selected = [{ id: generated('1'), authorId: user(), ...payload, status: 'draft', createdAt: NOW, updatedAt: NOW, deletedAt: null }];
+          if (payload.id && tables.entries.some(row => row.id === payload.id)) return { data: null, error: { status: 409, code: '23505' } };
+          selected = [{ id: payload.id || generated('1'), authorId: user(), ...payload, status: 'draft', createdAt: NOW, updatedAt: NOW, deletedAt: null }];
         } else if (this.table === 'comments') selected = [{ id: generated('3'), authorId: user(), createdAt: NOW, ...payload }];
         else selected = [{ ...payload, userId: user(), createdAt: NOW }];
         tables[this.table].push(...selected);
+        await after(call);
       } else if (this.action === 'update') {
         if (this.table === 'entries' && selected.some(row => !owns(row.id)) || this.table === 'settings' && (denySettings || !tables.profiles.some(row => row.id === user()))) return { data: null, error: { code: '42501', status: 403 } };
         if (this.table === 'entries') assert.ok(Object.keys(this.payload).every(key => ['type', 'title', 'content', 'occurredAt', 'mood', 'tags', 'deletedAt'].includes(key)), 'no immutable entry field is sent');
@@ -136,7 +138,9 @@ function fixture({ before = async () => {}, author = U1, initialMedia = false, p
             if (args.p_media_ids.includes(raw.id)) { raw.attached = true; raw.position = args.p_media_ids.indexOf(raw.id); }
             else if (raw.attached) { raw.attached = false; raw.status = 'retired'; }
           }
-          entry.status = 'published'; return ok(structuredClone(entry));
+          entry.status = 'published';
+          await after(call);
+          return ok(structuredClone(entry));
         }
         if (name === 'reserve_media') {
           if (!owns(args.p_entry_id)) return { data: null, error: { code: '42501', status: 403 } };
@@ -165,7 +169,7 @@ function fixture({ before = async () => {}, author = U1, initialMedia = false, p
       };
     } },
   };
-  const provider = createSupabaseProvider({ client, loginIdentities: identities, onSessionChanged, now: () => NOW, urlAPI: { createObjectURL(blob) { const url = `blob:private-${urls.length + 1}`; urls.push({ url, blob }); return url; }, revokeObjectURL(url) { revoked.push(url); } } });
+  const provider = createSupabaseProvider({ client, deferMedia, loginIdentities: identities, onSessionChanged, now: () => NOW, urlAPI: { createObjectURL(blob) { const url = `blob:private-${urls.length + 1}`; urls.push({ url, blob }); return url; }, revokeObjectURL(url) { revoked.push(url); } } });
   return { provider, client, tables, objects, calls, urls, revoked, session: () => session, emitAuth(event, userId) { session = event === 'SIGNED_OUT' ? null : { access_token: 'never-export-switched-jwt', user: { id: userId } }; listeners.forEach(listener => listener(event, session)); }, signIn: (username = 'xbl') => provider.login(username, 'test-password', 'valid-test-captcha') };
 }
 
@@ -174,6 +178,122 @@ test('missing client fails closed; anonymous init loads no private tables', asyn
   const f = fixture(); const state = await f.provider.init();
   assert.equal(state.currentUser, null); assert.deepEqual(state.entries, []);
   assert.deepEqual(f.calls.map(value => value.action), ['getSession']);
+});
+
+test('deferred attachments let text render first, merge concurrent requests, and retry a specific file', async () => {
+  const f = fixture({ deferMedia: true, initialMedia: true });
+  const state = await f.signIn();
+  const media = () => state.entries[0].media[0];
+  const downloads = () => f.calls.filter(call => call.action === 'download');
+  assert.equal(state.entries[0].content, input().content);
+  assert.deepEqual(media(), { id: MEDIA, name: 'photo.png', type: 'image', size: 7, url: '', pending: true });
+  assert.equal(downloads().length, 0);
+  assert.equal(await f.provider.loadAttachment(U2, MEDIA), null);
+  const [first, second] = await Promise.all([f.provider.loadAttachment(ENTRY, MEDIA), f.provider.loadAttachment(ENTRY, MEDIA)]);
+  assert.equal(first, second);
+  assert.equal(media(), first);
+  assert.equal(first.url, 'blob:private-1');
+  assert.equal(downloads().length, 1);
+  await f.provider.refresh();
+  assert.equal(media().url, first.url);
+  assert.equal(downloads().length, 1);
+
+  const path = f.tables.media[0].storagePath;
+  const object = f.objects.get(path);
+  f.objects.delete(path);
+  const unavailable = await f.provider.loadAttachment(ENTRY, MEDIA, { retry: true });
+  assert.ok(unavailable.unavailable);
+  assert.equal(unavailable.url, '');
+  assert.deepEqual(f.revoked, [first.url]);
+  f.objects.set(path, object);
+  const restored = await f.provider.loadAttachment(ENTRY, MEDIA, { retry: true });
+  assert.equal(restored.url, 'blob:private-2');
+  assert.equal(downloads().length, 3);
+});
+
+test('deferred originals cannot attach a late result after removal or an identity change', async () => {
+  for (const action of ['refresh', 'switch']) {
+    const started = deferred(), release = deferred();
+    const f = fixture({ deferMedia: true, initialMedia: true, before: async call => {
+      if (call.action === 'download') { started.resolve(call.transport.signal); await release.promise; }
+    } });
+    const state = await f.signIn();
+    const loading = f.provider.loadAttachment(ENTRY, MEDIA);
+    const signal = await started.promise;
+    if (action === 'refresh') {
+      f.tables.media.splice(0);
+      await f.provider.refresh();
+      assert.deepEqual(state.entries[0].media, []);
+      release.resolve();
+      assert.equal(await loading, null);
+    } else {
+      f.emitAuth('SIGNED_IN', U2);
+      assert.equal(signal.aborted, true);
+      assert.equal(state.currentUser, null);
+      release.resolve();
+      await assert.rejects(loading, error => error.code === 'AUTH_CANCELLED');
+    }
+    assert.deepEqual(f.urls, [], 'late results never receive a Blob URL');
+  }
+});
+
+test('export downloads every authorized deferred original and fails when bytes are missing', async () => {
+  const f = fixture({ deferMedia: true, initialMedia: true });
+  await f.signIn();
+  const exported = JSON.parse(await (await f.provider.exportData('mine')).text());
+  const [media] = exported.entries[0].media;
+  assert.equal(media.data, Buffer.from('picture').toString('base64'));
+  assert.equal(media.mimeType, 'image/png');
+  assert.equal('pending' in media || 'url' in media, false);
+  assert.equal(f.calls.filter(call => call.action === 'download').length, 1);
+
+  const missing = fixture({ deferMedia: true, initialMedia: true });
+  missing.objects.clear();
+  await missing.signIn();
+  await assert.rejects(missing.provider.exportData('all'), error => error.code === 'MISSING_MEDIA');
+});
+
+test('a stable new post request reconciles a committed publish with a lost response', async () => {
+  const requestId = '30000000-0000-4000-8000-000000000014';
+  let lost = false;
+  const f = fixture({ deferMedia: true, after: async call => {
+    if (call.name === 'publish_entry' && !lost) { lost = true; throw new Error('acknowledgement lost'); }
+  } });
+  await f.signIn();
+  const data = { ...input(), requestId, mediaOrder: [{ fileIndex: 1 }, { fileIndex: 0 }] };
+  const files = [file('first.png', 'one'), file('second.png', 'two')];
+  await assert.rejects(f.provider.saveEntry(data, files), error => error.code === 'PARTIAL_SAVE');
+  assert.equal(f.tables.entries.find(row => row.id === requestId).status, 'published');
+  const saved = await f.provider.saveEntry(data, files);
+  assert.equal(saved.id, requestId);
+  assert.deepEqual(saved.media.map(media => media.name), ['second.png', 'first.png']);
+  const conflict = error => error.code === 'CONFLICT' && error.entryId === requestId;
+  await assert.rejects(f.provider.saveEntry({ ...data, content: '不同内容' }, files), conflict);
+  await assert.rejects(f.provider.saveEntry(data, [files[0], file('second.png', 'xxx')]), conflict);
+  await assert.rejects(f.provider.saveEntry({ ...data, mediaOrder: [{ fileIndex: 0 }, { fileIndex: 1 }] }, files), conflict);
+  assert.equal(f.tables.entries.filter(row => row.id === requestId).length, 1);
+  assert.equal(f.tables.entries.find(row => row.id === requestId).content, data.content);
+  assert.equal(f.calls.filter(call => call.name === 'publish_entry').length, 1);
+  assert.equal(f.calls.filter(call => call.action === 'upload').length, 2);
+});
+
+test('a stable request resumes its own draft and leaves a different author’s record alone', async () => {
+  const requestId = '30000000-0000-4000-8000-000000000015';
+  let lost = false;
+  const f = fixture({ author: U2, after: async call => {
+    if (call.table === 'entries' && call.action === 'insert' && !lost) { lost = true; throw new Error('acknowledgement lost'); }
+  } });
+  await f.signIn();
+  const data = { ...input(), requestId };
+  await assert.rejects(f.provider.saveEntry(data), error => error.code === 'PARTIAL_SAVE');
+  assert.equal(f.tables.entries.find(row => row.id === requestId).status, 'draft');
+  const saved = await f.provider.saveEntry({ ...data, content: '草稿修订后发布' });
+  assert.equal(saved.id, requestId);
+  assert.equal(saved.content, '草稿修订后发布');
+  assert.equal(f.tables.entries.filter(row => row.id === requestId).length, 1);
+  const otherEntry = structuredClone(f.tables.entries.find(row => row.id === ENTRY));
+  await assert.rejects(f.provider.saveEntry({ ...data, requestId: ENTRY }), error => error.code === 'CONFLICT');
+  assert.deepEqual(f.tables.entries.find(row => row.id === ENTRY), otherEntry);
 });
 
 test('song uploads correct browser fallback MIME types for audio and lyrics', async () => {

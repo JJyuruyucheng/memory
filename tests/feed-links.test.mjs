@@ -50,3 +50,17 @@ test('malformed URL scopes are ignored, entry links still work, and defaults are
   const first = timelineFiltersFromHash('#timeline?mood=happy'); first.month = '2020-01';
   assert.deepEqual(timelineFiltersFromHash('#timeline?mood=happy'), { ...DEFAULT_TIMELINE_FILTERS, mood: 'happy' });
 });
+
+test('image filtering uses attachment identity and combines with a date, tag and search', () => {
+  const row = (title, media, occurredAt = '2026-11-04') => ({ title, media, occurredAt, tags: ['散步'] });
+  const filters = timelineFiltersFromHash(timelineFilterHref({ tag: '散步', month: '2026-11', imagesOnly: true }));
+  assert.equal(filters.imagesOnly, true);
+  const rows = [
+    row('海边散步', [{ type: 'image', pending: true }]),
+    row('散步视频', [{ type: 'video' }]),
+    row('海边之后', [{ type: 'image' }], '2026-12-02'),
+    row('公园散步', [{ type: 'image' }]),
+  ];
+  assert.deepEqual(filterEntries(rows, { ...filters, query: '海边' }).map(value => value.title), ['海边散步']);
+  assert.equal(timelineFiltersFromHash('#timeline?image=0').imagesOnly, false);
+});

@@ -1,5 +1,9 @@
 // Keep this entry independent of the module graph so a failed import can recover.
 (() => {
+  const slowHint = setTimeout(() => {
+    const status = document.getElementById('boot-status');
+    if (status) status.textContent = '连接比平时稍久，正在等待服务响应。';
+  }, 3000);
   import('./main.js').catch(() => {
     const app = document.getElementById('app');
     if (!app) return;
@@ -11,5 +15,5 @@
     // A full retry starts a fresh module graph; no session or private data is removed.
     retry.addEventListener('click', () => globalThis.location.reload());
     screen.append(image, title, message, retry); app.replaceChildren(screen);
-  });
+  }).finally(() => clearTimeout(slowHint));
 })();

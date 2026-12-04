@@ -32,7 +32,7 @@ test('a failed module graph produces a retry screen without clearing storage or 
     addEventListener(type, handler) { this[type] = handler; } });
   const document = { getElementById: id => id === 'app' ? { replaceChildren(value) { screen = value; } } : null, createElement: element };
   // No import callback intentionally models a module-graph load rejection.
-  runInNewContext(source, { document, location: { reload() { reloads++; } } });
+  runInNewContext(source, { document, setTimeout, clearTimeout, location: { reload() { reloads++; } } });
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(screen.children[1].textContent, '页面组件暂时没能加载');
   assert.equal(reloads, 0);

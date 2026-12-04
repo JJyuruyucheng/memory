@@ -29,7 +29,7 @@ export function calendarGrid(month, { dates, selectedDay, anniversaries, today =
     const isLink = Boolean(names) && dayAction === 'calendar-day';
     const label = `${key}${recorded ? '，有回忆' : ''}${names ? `，纪念日：${names}` : ''}`;
     const classes = `calendar-day${recorded ? ' has-memory' : ''}${names ? ' has-anniversary' : ''}${key === today ? ' today' : ''}${selected ? ' selected' : ''}`;
-    const attributes = `class="${classes}" aria-label="${esc(label)}" ${names ? `title="${esc(names)}"` : ''}
+    const attributes = `${dayAction === 'calendar-day' ? `id="rail-calendar-${key}" ` : ''}class="${classes}" aria-label="${esc(label)}" ${names ? `title="${esc(names)}"` : ''}
       ${key === today ? 'aria-current="date"' : ''} ${focusDay && key !== focusDay ? 'tabindex="-1"' : ''}`;
     const content = `${day}${names ? icon('heart', 'calendar-anniversary-mark') : ''}`;
     if (isLink) {

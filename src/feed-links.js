@@ -2,7 +2,7 @@ import { dayKey, MAX_TAG_LENGTH } from './domain.js';
 
 export const DEFAULT_TIMELINE_FILTERS = Object.freeze({
   query: '', tag: '', type: 'all', mood: 'all', authorId: 'all', month: '',
-  mediaType: 'all', favoritesOnly: false, trash: false,
+  mediaType: 'all', imagesOnly: false, favoritesOnly: false, trash: false,
 });
 const moods = new Set(['happy', 'neutral', 'sad', 'unset']);
 const monthValue = value => typeof value === 'string' && /^\d{4}-\d{2}$/.test(value)
@@ -16,11 +16,12 @@ function locationParts(hash) {
     params: new URLSearchParams(separator < 0 ? '' : value.slice(separator + 1)) };
 }
 
-export function timelineFilterHref({ mood, tag, month } = {}) {
+export function timelineFilterHref({ mood, tag, month, imagesOnly } = {}) {
   const params = new URLSearchParams();
   if (moods.has(mood)) params.set('mood', mood);
   if (tagValue(tag)) params.set('tag', tagValue(tag));
   if (monthValue(month)) params.set('month', monthValue(month));
+  if (imagesOnly === true) params.set('image', '1');
   return `#timeline${params.size ? `?${params}` : ''}`;
 }
 
@@ -36,7 +37,7 @@ export function timelineFiltersFromHash(hash) {
   if (view !== 'timeline') return null;
   const mood = params.get('mood');
   return { ...DEFAULT_TIMELINE_FILTERS, mood: moods.has(mood) ? mood : 'all',
-    tag: tagValue(params.get('tag')), month: monthValue(params.get('month')) };
+    tag: tagValue(params.get('tag')), month: monthValue(params.get('month')), imagesOnly: params.get('image') === '1' };
 }
 
 export function statisticsMonthFromHash(hash) {

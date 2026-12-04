@@ -2,7 +2,7 @@ import { CONFIG } from './config.js';
 import { icon } from './icons.js';
 import { animateActionFeedback, animatePageChange } from './motion.js';
 import { mountLoginVerification } from './login-controller.js';
-import { renderEntryMedia } from './entry-media.js';
+import { entryMediaItemMarkup, mediaStatusMarkup, renderEntryMedia } from './entry-media.js';
 import { renderEntryText } from './daily-report.js';
 import { entryPreviewMarkup, mountEntryPreviews } from './entry-preview.js';
 import { releaseHistory } from './releases.js';
@@ -50,13 +50,16 @@ let filterIdentity = null;
 let state = { currentUser: null, users: [], entries: [], settings: {} }, loginPending = false, bootPending = true;
 let reconnectPending = false, reconnectError = null, reconnectAttempt, recoveryEpoch = 0;
 let searchTimer, toastTimer, dialogReturnFocus, draftTimer;
-let editorAttachments = [], editorId = null, editorTags = null, previewUrls = [];
+let editorAttachments = [], editorId = null, editorRequestId = null, editorTags = null, previewUrls = [];
 let unmountEntryBody, unmountEntryUpload, unmountEntryEmoji, unmountTagOverflow, unmountEntryPreviews, unmountAnniversarySorter;
 let unmountAnniversaryEditor;
+let unmountFeedTop;
+let unmountPendingAttachments;
 const expandedEntries = new Set();
 let feedTagsExpanded = false;
 let feedFiltersExpanded = false;
 let albumReturn = null;
+let feedDay = '', feedDayTimer;
 let adminActivity = { days: 30, pending: false };
 let calendarCursor = dayKey(new Date()).slice(0, 7), selectedDay = '';
 const route = () => location.hash.slice(1).split('?')[0] || 'timeline';
@@ -96,7 +99,7 @@ function restoreLinkedFilters() {
   const linked = timelineFiltersFromHash(location.hash);
   if (linked) Object.assign(filters, linked);
   else if (route() === 'stats') Object.assign(filters, DEFAULT_TIMELINE_FILTERS, { month: statisticsMonthFromHash(location.hash) });
-  else Object.assign(filters, { query: '', tag: '', month: '', type: route() === 'events' ? 'event' : 'all' });
+  else Object.assign(filters, { query: '', tag: '', month: '', imagesOnly: false, type: route() === 'events' ? 'event' : 'all' });
   selectedDay = '';
   if (filters.month) calendarCursor = filters.month;
 }
@@ -158,6 +161,11 @@ function syncAssistant(locked = false) {
 }
 
 function render() {
+  clearTimeout(feedDayTimer);
+  unmountPendingAttachments?.();
+  unmountPendingAttachments = null;
+  unmountFeedTop?.();
+  unmountFeedTop = null;
   unmountAnniversaryEditor?.();
   unmountAnniversaryEditor = null;
   unmountAnniversarySorter?.();
@@ -243,14 +251,21 @@ function render() {
   animatePageChange(app.querySelector('#main-content'), scrollView, identity);
   unmountEntryPreviews = mountEntryPreviews(app, expandedEntries);
   for (const [selector, top] of scrollPositions) { const region = app.querySelector(selector); if (region) region.scrollTop = top; }
-  if (active) { const el = document.getElementById(active); if (el) { el.focus({ preventScroll: true }); if (typeof selection === 'number' && el.setSelectionRange) el.setSelectionRange(selection, selection); } }
   mountDatePickers(app);
+  if (active) { const el = document.getElementById(active); if (el) { el.focus({ preventScroll: true }); if (typeof selection === 'number' && el.setSelectionRange) el.setSelectionRange(selection, selection); } }
   const anniversaryEditor = app.querySelector('#anniversary-fields');
   unmountAnniversaryEditor = mountAnniversaryEditor(anniversaryEditor);
   unmountAnniversarySorter = mountAnniversarySorter(anniversaryEditor);
   unmountTagOverflow = mountTagOverflow(app.querySelector('.tag-filter-list'), feedTagsExpanded,
     expanded => { feedTagsExpanded = expanded; });
   syncAssistant();
+  if (feedView) unmountFeedTop = mountFeedTop();
+  if (feedView) {
+    feedDay = dayKey(new Date());
+    const nextDay = Date.parse(`${feedDay}T00:00:00+08:00`) + 86_400_000;
+    feedDayTimer = setTimeout(rollFeedDay, Math.max(0, nextDay - Date.now()));
+  }
+  if (provider.loadAttachment) unmountPendingAttachments = observePendingAttachments();
   if (enteredTrash) {
     void provider.refresh().then(() => {
       if (route() === 'trash' && state.currentUser?.id === current.id) render();
@@ -259,6 +274,37 @@ function render() {
   if (route() === 'admin' && current.role === 'admin' && provider?.loadAdminActivity && !adminActivity.started) {
     queueMicrotask(() => { if (!adminActivity.started) loadAdminActivity(); });
   }
+}
+function rollFeedDay() {
+  if (!state.currentUser || !isFeedView(route()) || document.visibilityState !== 'visible') return;
+  const today = dayKey(new Date());
+  if (today === feedDay) return;
+  if (!filters.month && calendarCursor === feedDay.slice(0, 7)) calendarCursor = today.slice(0, 7);
+  render();
+}
+document.addEventListener('visibilitychange', rollFeedDay);
+function mountFeedTop() {
+  const feed = app.querySelector('#feed-column');
+  const button = feed.querySelector('.feed-top');
+  const viewport = matchMedia('(min-width: 1001px)');
+  const events = new AbortController();
+  const options = { passive: true, signal: events.signal };
+  const scrollRoot = () => viewport.matches ? feed : pageScrollRoot();
+  function update() {
+    const root = scrollRoot();
+    const top = root === window ? window.scrollY : root.scrollTop;
+    const height = root === window ? window.innerHeight : root.clientHeight;
+    button.hidden = top <= height * 2 && button !== document.activeElement;
+  }
+  for (const root of [feed, app, window]) root.addEventListener('scroll', update, options);
+  viewport.addEventListener('change', update, options);
+  button.addEventListener('blur', update, options);
+  button.addEventListener('click', () => {
+    feed.focus({ preventScroll: true });
+    scrollRoot().scrollTo({ top: 0, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
+  }, options);
+  update();
+  return () => events.abort();
 }
 function heading(title, subtitle, action = true) {
   const searchable = action && isFeedView(route());
@@ -285,13 +331,14 @@ function renderView(stats) {
       const filterControls = renderFilters();
       const rows = filtered();
       const narrower = selectedDay || filters.query || filters.tag || filters.mood !== 'all'
-        || filters.authorId !== 'all' || (view !== 'events' && filters.type !== 'all') || filters.month;
+        || filters.authorId !== 'all' || (view !== 'events' && filters.type !== 'all') || filters.month || filters.imagesOnly;
       const subtitle = view === 'timeline' ? [dateLabel(new Date(), true), state.settings.subtitle && esc(state.settings.subtitle)].filter(Boolean).join(' · ') : '';
       return `${heading(title, subtitle)}
         ${view === 'timeline' ? renderMobileUpcoming() : ''}
-        <div class="home-grid"><section class="feed-column" tabindex="0" aria-label="我们的时光线">
-        ${filterControls}<div class="feed-summary"><span>共 ${rows.length} 条${view === 'favorites' ? '收藏' : '回忆'}</span>${narrower ? '<button class="text-button" data-action="clear-filters">清除筛选</button>' : '<span>按发生时间排列</span>'}</div>
-        ${renderFeed(rows)}</section><aside class="right-rail" tabindex="0" aria-label="共同空间信息">${renderTogether(stats)}${renderCalendar()}${renderUpcoming()}</aside></div>`;
+        <div class="home-grid"><section id="feed-column" class="feed-column" tabindex="0" aria-label="我们的时光线">
+        ${filterControls}<div class="feed-summary"><span>共 ${rows.length} 条${view === 'favorites' ? '收藏' : '回忆'}</span>${narrower ? (rows.length ? '<button class="text-button" data-action="clear-filters">清除筛选</button>' : '') : '<span>按发生时间排列</span>'}</div>
+        ${renderFeed(rows, false, narrower)}<div class="feed-top-anchor"><button type="button" class="secondary feed-top" hidden>回到顶部</button></div></section>
+        <aside class="right-rail" tabindex="0" aria-label="共同空间信息">${renderTogether(stats)}${renderCalendar()}${renderUpcoming()}</aside></div>`;
     }
   }
 }
@@ -310,15 +357,16 @@ function renderFilters() {
   const dateText = selectedDay ? dateLabel(`${selectedDay}T12:00:00+08:00`, true)
     : filters.month ? `${filters.month.slice(0, 4)} 年 ${Number(filters.month.slice(5))} 月` : '全部日期';
   const secondaryScope = [filters.tag && `#${filters.tag}`, filters.authorId !== 'all' && user(filters.authorId).name,
-    filters.mood !== 'all' && moodNames[filters.mood]].filter(Boolean);
+    filters.mood !== 'all' && moodNames[filters.mood], filters.imagesOnly && '只看有图'].filter(Boolean);
   const scope = [date && dateText, ...secondaryScope, filters.query.trim() && `搜索：${filters.query.trim()}`].filter(Boolean);
   return `<div class="filters feed-filters"><div class="filter-row">
-    <div class="segmented" aria-label="记录类型">${[['all', '全部'], ['note', '随记'], ['event', '事件'], ['whisper', '悄悄话']].map(([id, label]) => `<button data-action="filter-type" data-value="${id}" aria-pressed="${type === id}" ${view === 'events' && id !== 'event' ? 'disabled' : ''}>${label}</button>`).join('')}</div>
+    <div class="segmented" aria-label="记录类型">${[['all', '全部'], ['note', '随记'], ['event', '事件'], ['whisper', '悄悄话']].map(([id, label]) => `<button id="feed-type-${id}" data-action="filter-type" data-value="${id}" aria-pressed="${type === id}" ${view === 'events' && id !== 'event' ? 'disabled' : ''}>${label}</button>`).join('')}</div>
     <div id="feed-filter-options" class="feed-filter-options"${feedFiltersExpanded ? ' data-open' : ''}>
     ${tags.length ? `<div class="tag-filter-list" role="group" aria-label="按小标签筛选"><div id="feed-tag-items" class="feed-tag-items"><button id="filter-tag-all" class="tag-filter" data-action="filter-tag" data-value="" aria-pressed="${!filters.tag}">全部标签</button>${orderedTags.map(tag => `<button id="filter-tag-value-${esc(encodeURIComponent(tag))}" class="tag-filter" data-action="filter-tag" data-value="${esc(tag)}" aria-pressed="${filters.tag === tag}" title="#${esc(tag)}">#${esc(tag)}</button>`).join('')}</div><button type="button" class="feed-tag-toggle" aria-controls="feed-tag-items" aria-expanded="false" hidden>展开</button></div>` : ''}
     <div class="feed-selects">
       <label class="select-field"><span class="sr-only">按作者筛选</span><select id="filter-author" ${filters.authorId !== 'all' ? 'data-active' : ''}><option value="all">所有作者</option>${authors.map(u => `<option value="${esc(u.id)}" ${filters.authorId === u.id ? 'selected' : ''}>${esc(u.name)}</option>`).join('')}</select>${icon('down')}</label>
       <label class="select-field"><span class="sr-only">按心情筛选</span><select id="filter-mood" ${filters.mood !== 'all' ? 'data-active' : ''}><option value="all">所有心情</option>${Object.entries(moodNames).map(([id, label]) => `<option value="${id}" ${filters.mood === id ? 'selected' : ''}>${label}</option>`).join('')}</select>${icon('down')}</label>
+      <button type="button" id="filter-images" class="feed-images-toggle" data-action="filter-images" aria-pressed="${filters.imagesOnly}">${icon('photo')}只看有图</button>
     </div></div>
     <div class="feed-filter-actions">
       <button type="button" id="filter-feed-date" class="feed-date-trigger" data-action="open-feed-date"
@@ -328,7 +376,8 @@ function renderFilters() {
     </div></div>
     ${scope.length ? `<div class="feed-active-scope" id="feed-active-scope" tabindex="-1"><span>正在看</span>${scope.map(label => `<span class="filter-scope-chip">${esc(label)}</span>`).join('')}</div>` : ''}</div>`;
 }
-function renderFeed(rows, trash = false) {
+function renderFeed(rows, trash = false, narrowed = false) {
+  if (!rows.length && narrowed) return `<div class="empty-state">${icon('search')}<h2>没有找到符合条件的回忆</h2><button class="secondary" data-action="clear-filters">清除筛选</button></div>`;
   if (!rows.length) return `<div class="empty-state">${icon(trash ? 'restore' : 'book')}<h2>${trash ? '这里干干净净' : '这一页，留给新的回忆'}</h2><p>${trash ? '删除的记录会先来到这里。' : '换个筛选条件，或者写下今天的一件小事。'}</p>${!trash ? '<button class="secondary" data-action="new">写下第一笔</button>' : ''}</div>`;
   let lastMonth = '';
   return `<div class="timeline">${rows.map(entry => { const month = dayKey(entry.occurredAt).slice(0, 7); const marker = month !== lastMonth ? `<div class="month-marker"><span>${month.slice(0, 4)} 年 ${Number(month.slice(5))} 月</span></div>` : ''; lastMonth = month; return marker + renderEntry(entry, trash); }).join('')}</div>`;
@@ -366,6 +415,7 @@ function trashActions(entry) {
 }
 function renderEntry(entry, trash = false) {
   const author = user(entry.authorId), liked = entry.reactionBy?.includes(state.currentUser.id), saved = entry.favoriteBy?.includes(state.currentUser.id);
+  const firstLine = (entry.content || '').trim().split(/\r?\n/, 1)[0].slice(0, 36);
   const askButton = provider?.askAssistant && ['note', 'event'].includes(entry.type) && !entry.deletedAt
     ? `<button class="reaction-button comment-button" data-action="ask-guazi" data-id="${esc(entry.id)}">${icon('cat')}<span>问瓜子</span></button>` : '';
   const allowConfirm = pointsUi && state.currentUser.role === 'member' && author.role === 'member'
@@ -376,7 +426,7 @@ function renderEntry(entry, trash = false) {
   return `<article class="memory-card ${entry.type === 'event' ? 'event-card' : entry.type === 'whisper' ? 'whisper-card' : ''}">
     <div class="memory-meta">${avatar(author, true)}<div><strong>${esc(author.name)}</strong><time datetime="${esc(entry.occurredAt)}">${dateLabel(entry.occurredAt, false, true)}${entry.createdAt && dayKey(entry.createdAt) !== dayKey(entry.occurredAt) ? ' · 补记' : ''}</time></div><span class="entry-kind" ${entry.type === 'whisper' ? 'title="仅作者和管理员可见"' : ''}>${entry.type === 'event' ? `${icon('calendar')}事件` : entry.type === 'whisper' ? `${icon('lock')}悄悄话` : '随记'}</span>${canEdit(entry) && !trash ? `<button class="icon-button" data-action="edit" data-id="${esc(entry.id)}" aria-label="编辑${esc(entry.title || '这条回忆')}">${icon('edit')}</button>` : ''}</div>
     ${entry.type === 'whisper' ? '<p class="entry-visibility-note">仅作者和管理员可见</p>' : ''}
-    ${entry.title ? `<h2>${esc(entry.title)}</h2>` : ''}${entryPreviewMarkup(entry)}
+    ${entry.title ? `<h2>${esc(entry.title)}</h2>` : `<h2 class="sr-only">${dateLabel(entry.occurredAt, true, true)}的回忆${firstLine ? `，${esc(firstLine)}` : ''}</h2>`}${entryPreviewMarkup(entry)}
     ${renderEntryMedia(entry, safeUrl)}
     ${entry.mood || entry.tags?.length ? `<div class="entry-tags">${entry.mood ? `<span class="mood-tag ${entry.mood}">${icon(moodIcons[entry.mood])}${moodNames[entry.mood] || '未填写'}</span>` : ''}${(entry.tags || []).map(tag => `<button class="tag" data-action="search-tag" data-value="${esc(tag)}"># ${esc(tag)}</button>`).join('')}</div>` : ''}
     <div class="memory-actions">${trash ? trashActions(entry) : `<button class="reaction-button ${liked ? 'selected' : ''}" data-action="reaction" data-id="${esc(entry.id)}" aria-pressed="${Boolean(liked)}" aria-label="${liked ? '取消喜欢' : '喜欢这条回忆'}">${icon('heart')}<span>${liked ? '已喜欢' : '喜欢'}</span>${entry.reactionBy?.length ? `<span class="action-count num">${entry.reactionBy.length}</span>` : ''}</button><button class="reaction-button comment-button" data-action="detail" data-id="${esc(entry.id)}">${icon('comment')}<span>留言</span>${entry.comments?.length ? `<span class="action-count num">${entry.comments.length}</span>` : ''}</button>${askButton}<div class="memory-actions-end">${confirmButton}<button class="bookmark-button ${saved ? 'selected' : ''}" data-action="favorite" data-id="${esc(entry.id)}" aria-label="${saved ? '取消收藏' : '收藏这条回忆'}" aria-pressed="${Boolean(saved)}">${icon('bookmark')}<span>${saved ? '已收藏' : '收藏'}</span></button></div>`}</div>
@@ -393,7 +443,7 @@ function renderCalendar() {
   const [year, month] = calendarCursor.split('-').map(Number);
   const dates = new Set(visibleEntries().filter(entry => !entry.deletedAt && entry.status !== 'draft').map(entry => dayKey(entry.occurredAt)));
   const anniversaries = monthAnniversaries(calendarCursor);
-  return `<section class="calendar-panel"><div class="rail-heading"><h2>${year} 年 ${month} 月</h2><div><button class="icon-button previous" data-action="calendar-prev" aria-label="上个月">${icon('chevron')}</button><button class="icon-button" data-action="calendar-next" aria-label="下个月">${icon('chevron')}</button></div></div>${calendarGrid(calendarCursor, { dates, selectedDay, anniversaries })}
+  return `<section class="calendar-panel"><div class="rail-heading"><h2>${year} 年 ${month} 月</h2><div><button id="rail-calendar-prev" class="icon-button previous" data-action="calendar-prev" aria-label="上个月">${icon('chevron')}</button><button id="rail-calendar-next" class="icon-button" data-action="calendar-next" aria-label="下个月">${icon('chevron')}</button></div></div>${calendarGrid(calendarCursor, { dates, selectedDay, anniversaries })}
     <div class="calendar-footer"><div class="calendar-legend"><p class="calendar-caption"><span></span>有记录的日子</p>${anniversaries.size ? `<p class="calendar-caption calendar-anniversary-caption">${icon('heart')}纪念日</p>` : ''}</div>${pointsUi?.renderCheckin() || ''}</div></section>`;
 }
 function upcoming() {
@@ -423,17 +473,9 @@ function renderAlbum() {
   const media = allMedia.filter(file => filters.mediaType === 'all' || file.type === filters.mediaType);
   const counts = { all: allMedia.length, image: allMedia.filter(file => file.type !== 'video').length, video: allMedia.filter(file => file.type === 'video').length };
   const items = media.map(file => {
-    const title = file.entry.title || '日常的一帧', video = file.type === 'video';
-    const actionLabel = file.unavailable ? '重新加载附件' : video ? '播放视频' : '查看照片';
+    const title = file.entry.title || '日常的一帧';
     return `<div class="album-card">
-      <button type="button" id="album-media-${esc(file.entry.id)}-${file.index}" class="album-item${file.unavailable ? ' is-unavailable' : ''}" data-action="${file.unavailable ? 'retry-media' : 'media'}" data-id="${esc(file.entry.id)}" data-index="${file.index}" aria-label="${actionLabel}：${esc(title)}，${dateLabel(file.entry.occurredAt, true)}，第 ${file.index + 1} 个附件">
-        <span class="album-image-wrap">${file.unavailable
-          ? `<span class="media-unavailable">附件暂时无法加载<small>${esc(file.error || '检查网络后重试')}</small><span>点击重新加载</span></span>`
-          : video ? `<video class="album-photo" src="${safeUrl(file.url)}" preload="metadata" muted playsinline></video><span class="album-video-mark">${icon('play')}<span>视频</span></span>`
-            : `<img class="album-photo" src="${safeUrl(file.url)}" alt="${esc(file.name || title)}" loading="lazy" decoding="async" />`}
-          ${file.unavailable ? '' : `<span class="album-open-cue" aria-hidden="true">${video ? icon('play') : icon('photo')}<span>${actionLabel}</span></span>`}
-        </span>
-      </button>
+      <div class="album-media-slot" data-entry-media-slot data-entry-id="${esc(file.entry.id)}" data-media-index="${file.index}" data-media-id="${esc(file.id)}">${albumMediaButton(file.entry, file.index)}</div>
       <div class="album-caption">
         <div class="album-date-row"><time datetime="${esc(file.entry.occurredAt)}">${dateLabel(file.entry.occurredAt)}</time>${file.entry.media.length > 1 ? `<span class="album-position num" aria-hidden="true">${file.index + 1} / ${file.entry.media.length}</span>` : ''}</div>
         <a id="album-post-${esc(file.entry.id)}-${file.index}" class="album-source-link" href="#timeline?entry=${encodeURIComponent(file.entry.id)}" aria-label="查看原帖：${esc(title)}" title="${esc(title)}"><strong>${esc(title)}</strong><span class="album-source-action" aria-hidden="true">原帖${icon('arrow', 'album-caption-arrow')}</span></a>
@@ -441,6 +483,20 @@ function renderAlbum() {
     </div>`;
   }).join('');
   return `${heading('光影里的我们', `${media.length} 个${filters.mediaType === 'video' ? '视频' : filters.mediaType === 'image' ? '照片' : '片段'}`)}<div class="album-toolbar album-collection-toolbar"><div class="segmented" aria-label="附件类型">${[['all', '全部'], ['image', '图片'], ['video', '视频']].map(([id, name]) => `<button data-action="filter-media" data-value="${id}" aria-pressed="${filters.mediaType === id}">${name}<span class="filter-count num">${counts[id]}</span></button>`).join('')}</div><label class="select-field"><span class="sr-only">按月份筛选相册</span><input id="filter-month" type="month" value="${esc(filters.month)}" /></label>${filters.month || filters.mediaType !== 'all' ? '<button class="text-button" data-action="clear-filters">显示全部</button>' : ''}</div>${media.length ? `<div class="album-grid album-photo-wall">${items}</div>` : `<div class="empty-state"><h2>${allMedia.length ? '这个分类里还没有片段' : '照片会慢慢装满这里'}</h2><p>${allMedia.length ? '试试其他附件类型，或者记录一个新片段。' : '记录时选一张喜欢的照片或一段短视频吧。'}</p><button class="secondary" data-action="new">记录一个片段</button></div>`}`;
+}
+function albumMediaButton(entry, index) {
+  const file = entry.media[index];
+  const title = entry.title || '日常的一帧';
+  const video = file.type === 'video', waiting = file.pending, unavailable = file.unavailable;
+  const label = unavailable ? '重新加载附件' : video ? '播放视频' : '查看照片';
+  return `<button type="button" id="album-media-${esc(entry.id)}-${index}" class="album-item${unavailable ? ' is-unavailable' : ''}"
+    data-action="${unavailable ? 'retry-media' : 'media'}" data-id="${esc(entry.id)}" data-index="${index}" data-media-id="${esc(file.id)}"${waiting ? ' data-media-pending' : ''}
+    aria-label="${label}，${esc(title)}，${dateLabel(entry.occurredAt, true)}，第 ${index + 1} 个附件">
+    <span class="album-image-wrap">${unavailable || waiting ? mediaStatusMarkup(file)
+      : video ? `<video class="album-photo" src="${safeUrl(file.url)}" preload="metadata" muted playsinline></video><span class="album-video-mark">${icon('play')}<span>视频</span></span>`
+        : `<img class="album-photo" src="${safeUrl(file.url)}" alt="${esc(title)}" loading="lazy" decoding="async" />`}
+    ${unavailable || waiting ? '' : `<span class="album-open-cue" aria-hidden="true">${video ? icon('play') : icon('photo')}<span>${label}</span></span>`}</span>
+  </button>`;
 }
 function renderStats() {
   const entries = visibleEntries(), members = state.users.filter(user => user.role === 'member').slice(0, 2);
@@ -571,6 +627,7 @@ function closeModal(saveDraft = true) {
   if (saveDraft && loginPhotoEditor?.isSaving) { toast('照片正在保存，请稍候。'); return; }
   if (saveDraft) persistDraft();
   editorTags = null;
+  editorRequestId = null;
   unmountEntryBody?.(); unmountEntryBody = null;
   unmountEntryUpload?.(); unmountEntryUpload = null;
   unmountEntryEmoji?.(); unmountEntryEmoji = null;
@@ -643,12 +700,24 @@ function openEditor(entry) {
     ${entryTagsMarkup(suggestions)}</div>
     <div class="editor-actions"><p id="form-error" class="form-error" role="alert"></p><div class="dialog-footer"><div>${entry && canEdit(entry) ? `<button type="button" class="text-button danger delete-entry" data-action="delete" data-id="${esc(entry.id)}">移到回收站</button>` : ''}<span id="draft-status" role="status">${!entry && (draft.content || draft.title || draft.tags?.length || draft.tagText) ? '已恢复草稿' : ''}</span></div><button type="submit" class="primary">${icon('check')}${entry ? '保存修改' : '收好这一刻'}</button></div></div></form>`, 'editor-dialog');
   editorId = entry?.id || null;
+  editorRequestId = !entry && CONFIG.mode === 'supabase' ? draft.requestId || crypto.randomUUID() : null;
   editorTags = mountEntryTags(modalRoot.querySelector('.editor-tags'), { tags: data.tags, tagText: draft.tagText, onChange: scheduleDraft });
   editorAttachments = (entry?.media || []).map(media => ({ key: crypto.randomUUID(), kind: 'media', media }));
   unmountEntryBody = mountEntryBody(modalRoot.querySelector('.editor-body-field'));
   unmountEntryUpload = mountEntryUpload(modalRoot.querySelector('.editor-dropzone'), addEditorFiles);
   unmountEntryEmoji = mountEntryEmoji(modalRoot.querySelector('.entry-emoji'), modalRoot.querySelector('#entry-content'), addEditorFiles);
   renderEditorPreviews();
+  const dialog = modalRoot.querySelector('.editor-dialog');
+  if (entry && provider.loadAttachment) {
+    for (const item of editorAttachments.filter(attachment => attachment.media.pending && attachment.media.type === 'image')) {
+      void loadDisplayedAttachment(entry, item.media).then(file => {
+        if (!file || !dialog.isConnected || !editorAttachments.includes(item)) return;
+        item.media = file;
+        const preview = dialog.querySelector(`[data-key="${CSS.escape(item.key)}"] > .editor-preview-asset`);
+        if (preview) preview.innerHTML = editorAssetMarkup(file);
+      }).catch(() => {});
+    }
+  }
 }
 function addEditorFiles(files) {
   if (!files.length) return;
@@ -664,6 +733,11 @@ function addEditorFiles(files) {
   editorAttachments.push(...files.map(file => ({ key: crypto.randomUUID(), kind: 'file', file })));
   renderEditorPreviews();
 }
+function editorAssetMarkup(file) {
+  if (!file.url) return mediaStatusMarkup(file);
+  return file.type === 'video' ? `<video src="${safeUrl(file.url)}" preload="metadata" playsinline></video>`
+    : `<img src="${safeUrl(file.url)}" alt="" draggable="false" />`;
+}
 function renderEditorPreviews() {
   const target = document.querySelector('#editor-previews'); if (!target) return;
   destroyAttachmentSorter(modalRoot);
@@ -671,7 +745,7 @@ function renderEditorPreviews() {
   target.innerHTML = editorAttachments.map((item, i) => {
     let file = item.media;
     if (item.kind === 'file') { const url = URL.createObjectURL(item.file); previewUrls.push(url); file = { url, type: item.file.type.startsWith('video/') ? 'video' : 'image', name: item.file.name }; }
-    return `<div class="attachment-preview" data-key="${esc(item.key)}">${file.type === 'video' ? `<video src="${safeUrl(file.url)}" preload="metadata" playsinline></video>` : `<img src="${safeUrl(file.url)}" alt="${esc(file.name || '附件')}" draggable="false" />`}<button type="button" class="preview-handle" aria-label="第 ${i + 1} 个附件，拖动排序或按方向键移动" data-key="${esc(item.key)}">${icon('grip')}<span class="num">${i + 1}</span></button><button type="button" class="preview-remove" data-action="remove-media" data-index="${i}" aria-label="移除第 ${i + 1} 个附件">${icon('close')}</button></div>`;
+    return `<div class="attachment-preview" data-key="${esc(item.key)}"><span class="editor-preview-asset">${editorAssetMarkup(file)}</span><button type="button" class="preview-handle" aria-label="第 ${i + 1} 个附件，拖动排序或按方向键移动" data-key="${esc(item.key)}">${icon('grip')}<span class="num">${i + 1}</span></button><button type="button" class="preview-remove" data-action="remove-media" data-index="${i}" aria-label="移除第 ${i + 1} 个附件">${icon('close')}</button></div>`;
   }).join('');
   mountAttachmentSorter(target, keys => {
     const items = new Map(editorAttachments.map(item => [item.key, item]));
@@ -742,15 +816,98 @@ function openLinkedEntry() {
   const id = new URLSearchParams(location.hash.split('?')[1] || '').get('entry');
   if (id && visibleEntries().some(entry => entry.id === id && !entry.deletedAt)) showDetail(id, undefined, { focusHeading: true });
 }
-function showMedia(id, index = 0) {
-  const entry = visibleEntries().find(e => e.id === id), file = entry?.media[index]; if (!file) return;
-  if (file.unavailable) { toast('这份附件暂时无法加载，请刷新页面重试。', true); return; }
-  openDialog(mediaViewerMarkup({ file, title: entry.title, date: dateLabel(entry.occurredAt, true, true), index,
-    count: entry.media.length, entryId: id, linkToEntry: route() === 'album' }), 'media-viewer');
-  const dialog = modalRoot.querySelector('dialog');
+function findAttachment(id, index) {
+  const entry = visibleEntries().find(row => row.id === id);
+  return { entry, file: entry?.media[index] };
+}
+function paintMediaViewer(entry, index, trigger) {
+  const file = entry.media[index];
+  const markup = mediaViewerMarkup({ file, title: entry.title, date: dateLabel(entry.occurredAt, true, true), index,
+    count: entry.media.length, entryId: entry.id, linkToEntry: route() === 'album' });
+  let dialog = modalRoot.querySelector('.media-viewer[open]');
+  if (dialog) {
+    const active = document.activeElement;
+    const direction = active?.closest('.media-viewer-navigation') ? active.getAttribute('aria-label') : '';
+    const content = dialog.querySelector('.media-viewer-body');
+    const replacingFocus = content.contains(active);
+    mediaViewer?.destroy();
+    content.innerHTML = markup;
+    if (replacingFocus) {
+      const navigation = [...content.querySelectorAll('.media-viewer-navigation button:not(:disabled)')];
+      (navigation.find(button => button.getAttribute('aria-label') === direction) || (direction && navigation[0])
+        || dialog.querySelector('.dialog-close'))?.focus({ preventScroll: true });
+    }
+  } else {
+    openDialog(`<div class="media-viewer-body">${markup}</div>`, 'media-viewer', trigger || document.activeElement);
+    dialog = modalRoot.querySelector('.media-viewer[open]');
+    if (!dialog) return;
+  }
   dialog.setAttribute('aria-label', `${file.type === 'video' ? '视频' : '图片'}预览`);
+  dialog.dataset.entryId = entry.id;
+  dialog.dataset.mediaId = file.id;
   mediaViewer = mountMediaViewer(dialog);
 }
+async function showMedia(id, index = 0, trigger) {
+  const { entry, file } = findAttachment(id, index);
+  if (!file) return;
+  paintMediaViewer(entry, index, trigger);
+  if (file.pending && provider.loadAttachment) await loadDisplayedAttachment(entry, file);
+}
+async function loadDisplayedAttachment(entry, file, retry = false) {
+  const identity = state.currentUser?.id;
+  const update = await provider.loadAttachment(entry.id, file.id, { retry });
+  if (!update || state.currentUser?.id !== identity) return null;
+  const current = visibleEntries().find(row => row.id === entry.id);
+  const index = current?.media.findIndex(item => item.id === update.id);
+  if (!current || index < 0) return null;
+  for (const slot of app.querySelectorAll(`[data-entry-media-slot][data-entry-id="${CSS.escape(entry.id)}"][data-media-id="${CSS.escape(update.id)}"]`)) {
+    const focused = slot.contains(document.activeElement);
+    const opener = slot.contains(dialogReturnFocus);
+    slot.dataset.mediaIndex = index;
+    slot.innerHTML = slot.classList.contains('album-media-slot') ? albumMediaButton(current, index)
+      : entryMediaItemMarkup(current, index, safeUrl);
+    const button = slot.querySelector('button');
+    if (focused) button?.focus({ preventScroll: true });
+    if (opener) dialogReturnFocus = button;
+  }
+  const dialog = modalRoot.querySelector('.media-viewer[open]');
+  if (dialog?.dataset.entryId === current.id && dialog.dataset.mediaId === update.id) paintMediaViewer(current, index);
+  return update;
+}
+function observePendingAttachments() {
+  if (!globalThis.IntersectionObserver) return () => {};
+  const waiting = [];
+  let active = 0, stopped = false;
+  function drain() {
+    while (!stopped && active < 3 && waiting.length) {
+      const target = waiting.shift();
+      if (!target.isConnected) continue;
+      const { entry, file } = findAttachment(target.dataset.id, Number(target.dataset.index));
+      if (!file?.pending || file.type !== 'image') continue;
+      active++;
+      void loadDisplayedAttachment(entry, file).catch(() => {}).finally(() => { active--; drain(); });
+    }
+  }
+  const observer = new IntersectionObserver(records => {
+    for (const { target, isIntersecting } of records) {
+      if (!isIntersecting) continue;
+      observer.unobserve(target);
+      waiting.push(target);
+    }
+    drain();
+  }, { rootMargin: '120px 0px' });
+  for (const item of app.querySelectorAll('[data-media-pending]')) observer.observe(item);
+  return () => { stopped = true; observer.disconnect(); };
+}
+app.addEventListener('error', event => {
+  const target = event.target;
+  const button = target.closest?.('[data-entry-media-slot] button[data-action="media"]');
+  if (!button || !['IMG', 'VIDEO'].includes(target.tagName)) return;
+  button.dataset.action = 'retry-media';
+  button.setAttribute('aria-label', '重新加载附件');
+  const surface = button.querySelector('.album-image-wrap') || button;
+  surface.innerHTML = mediaStatusMarkup({ type: target.tagName === 'VIDEO' ? 'video' : 'image', error: '浏览器无法打开此附件，请重新加载。' });
+}, true);
 function info(title, text) { openDialog(`<h2>${title}</h2><div class="prose">${text}</div>`, 'info-dialog'); }
 function showUpdates() {
   const releases = [...releaseHistory].sort((a, b) => b.number - a.number);
@@ -810,10 +967,16 @@ document.addEventListener('click', async event => {
         scrollToPageTop();
         break;
       case 'filter-type': filters.type = value; render(); break;
+      case 'filter-images': filters.imagesOnly = !filters.imagesOnly; syncFilterLocation(); render(); break;
       case 'filter-tag': filters.tag = filters.tag === value ? '' : value; syncFilterLocation(); render(); break;
       case 'refresh-admin-activity': await loadAdminActivity(); break;
       case 'filter-media': filters.mediaType = value; render(); break;
-      case 'clear-filters': clearTimeout(searchTimer); Object.assign(filters, DEFAULT_TIMELINE_FILTERS); selectedDay = ''; syncFilterLocation(); render(); break;
+      case 'clear-filters': {
+        const focused = document.activeElement === button;
+        clearTimeout(searchTimer); Object.assign(filters, DEFAULT_TIMELINE_FILTERS); selectedDay = ''; syncFilterLocation(); render();
+        if (focused) (document.getElementById('feed-column') || document.getElementById('main-content'))?.focus({ preventScroll: true });
+        break;
+      }
       case 'search-tag':
         clearTimeout(searchTimer); filters.tag = value; filters.query = ''; filters.type = 'all'; selectedDay = '';
         if (route() !== 'timeline') history.pushState(null, '', '#timeline');
@@ -862,11 +1025,26 @@ document.addEventListener('click', async event => {
         if (entry) assistant?.openForEntry?.(entry.id, entry.title);
         break;
       }
-      case 'media': showMedia(id, Number(index)); break;
+      case 'media': await showMedia(id, Number(index), button); break;
       case 'retry-media': {
-        button.disabled = true; await provider.init(); render();
-        const missing = state.entries.some(entry => entry.media.some(file => file.unavailable));
-        toast(missing ? '部分附件仍未能连接，请检查网络或原文件。' : '附件已重新加载。', missing); break;
+        if (button.getAttribute('aria-busy') === 'true') break;
+        const { entry, file } = findAttachment(id, Number(index));
+        if (!file) break;
+        const viewer = button.closest('.media-viewer[open]');
+        button.setAttribute('aria-busy', 'true');
+        try {
+          if (provider.loadAttachment) {
+            const update = await loadDisplayedAttachment(entry, file, true);
+            if (update?.unavailable) toast(update.error, true);
+          } else {
+            await provider.init();
+            render();
+            if (viewer?.isConnected) await showMedia(id, Number(index));
+          }
+        } finally {
+          if (button.isConnected) button.removeAttribute('aria-busy');
+        }
+        break;
       }
       case 'delete': await provider.deleteEntry(id); closeModal(); render(); toast('已移到回收站，可以恢复。'); break;
       case 'restore': await provider.restoreEntry(id); render(); toast('这段回忆已经回来了。'); break;
@@ -944,6 +1122,7 @@ function persistDraft() {
     if (!form || !editorTags || editorId || !state.currentUser) return;
     const data = Object.fromEntries(new FormData(form));
     data.occurredAt += ':00+08:00';
+    if (editorRequestId) data.requestId = editorRequestId;
     Object.assign(data, editorTags.draft());
     sessionStorage.setItem(`memory-draft:${CONFIG.mode}:${state.currentUser.id}`, JSON.stringify(data));
     const status = document.querySelector('#draft-status');
@@ -1019,7 +1198,8 @@ document.addEventListener('submit', async event => {
       draftStatus.textContent = submit.textContent;
       let saved;
       try {
-        saved = await provider.saveEntry({ ...previous, title: data.title.trim(), content: data.content.trim(), type: data.type,
+        saved = await provider.saveEntry({ ...previous, ...(editorRequestId ? { requestId: editorRequestId } : {}),
+          title: data.title.trim(), content: data.content.trim(), type: data.type,
           occurredAt: `${data.occurredAt}:00+08:00`, mood: data.mood || null, tags, media, mediaOrder }, files);
       } finally {
         if (form.isConnected) {
@@ -1069,7 +1249,16 @@ document.addEventListener('submit', async event => {
     } else {
       const target = form.id === 'login-form' ? document.querySelector('#login-form .form-error')
         : form.querySelector(form.id === 'entry-form' ? '#form-error' : '.form-error');
-      if (target) target.textContent = error.message; else toast(error.message, true);
+      if (target) {
+        target.textContent = error.message;
+        if (form.id === 'entry-form' && error.code === 'CONFLICT' && visibleEntries().some(entry => entry.id === error.entryId && !entry.deletedAt)) {
+          const original = document.createElement('a');
+          original.className = 'entry-link';
+          original.href = `#timeline?entry=${encodeURIComponent(error.entryId)}`;
+          original.textContent = '查看已发布的回忆';
+          target.append(' ', original);
+        }
+      } else toast(error.message, true);
     }
   }
   finally { if (submit?.isConnected) submit.disabled = form.id === 'login-form' ? !loginVerification?.getToken() : false; }
@@ -1098,7 +1287,10 @@ window.addEventListener('hashchange', event => {
   if (route() === 'timeline' && (filters.mood !== 'all' || filters.tag)) document.getElementById('feed-active-scope')?.focus({ preventScroll: true });
 });
 window.addEventListener('memory:session-ended', () => {
+  clearTimeout(feedDayTimer);
   unmountEntryPreviews?.();
+  unmountPendingAttachments?.();
+  unmountFeedTop?.();
   expandedEntries.clear();
   recoveryEpoch++; reconnectAttempt = null; reconnectError = null; reconnectPending = false; bootPending = true;
   provider?.dispose?.(); state.currentUser = null; syncAssistant(true); clearDrafts(); closeModal(false);
@@ -1114,7 +1306,11 @@ function renderLogin() {
     return;
   }
   const preview = CONFIG.mode === 'preview';
-  app.innerHTML = `<main class="login-page"><div class="login-layout"><section class="login-panel" aria-labelledby="login-title"><header class="login-panel-heading"><div class="login-brand" aria-label="朝夕，我们的记忆"><img src="./assets/mark.svg" alt="" width="44" height="44" /><span>朝夕<small>我们的记忆</small></span></div><div class="login-lock">${icon('lock')}<span>${preview ? '登录预览' : '我们的共同空间'}</span></div></header><h2 id="login-title">好久不见，欢迎回家</h2><p>登录后，翻开属于我们的那一页。</p><form id="login-form"><label for="login-username">账号<input id="login-username" name="username" autocomplete="${preview ? 'off' : 'username'}" placeholder="输入你的账号" maxlength="64" autocapitalize="none" spellcheck="false" required ${preview ? 'disabled' : ''} /></label><label for="login-password">密码<input id="login-password" name="password" type="password" autocomplete="${preview ? 'off' : 'current-password'}" placeholder="输入你的密码" maxlength="256" required ${preview ? 'disabled' : ''} /></label><div class="login-verification"><div id="login-captcha"></div><p id="verification-status" role="status">${preview ? '正式登录服务尚未接通。' : '正在准备安全验证…'}</p><button type="button" id="verification-retry" class="text-button" hidden>重新加载验证</button></div><p class="form-error" role="alert"></p><button type="submit" class="primary" disabled>翻开我们的记忆${icon('arrow')}</button></form>${preview ? '<p class="login-preview-note">当前是 GitHub Pages 登录预览。私密空间待后端开通后启用，这里不会提交账号密码，也不会展示回忆。</p>' : `<p class="login-footnote">${icon('lock')}仅限受邀账号 · 不开放注册<br />本设备会保持登录，公用设备使用后请退出。</p>`}<button class="text-button login-updates" data-action="updates">系统更新信息</button></section><section class="login-story" aria-label="朝夕"><div class="login-story-copy"><p class="login-intro">留给两个人的地方</p><h1>把日子过成故事，<br>把我们写进朝夕。</h1><p>一顿晚饭，一次远行，<br>还有那些说不完的小事。<br>都值得好好记住。</p></div><p class="login-story-end">朝夕之间，都是我们。</p></section></div></main>`;
+  const destination = !preview && location.hash
+    ? [['timeline', '时光线'], ['album', '我们的相册'], ['favorites', '我的收藏'], ['events', '重要时刻'], ['anniversaries', '纪念日']]
+      .find(([id]) => id === route())?.[1]
+    : '';
+  app.innerHTML = `<main class="login-page"><div class="login-layout"><section class="login-panel" aria-labelledby="login-title"><header class="login-panel-heading"><div class="login-brand" aria-label="朝夕，我们的记忆"><img src="./assets/mark.svg" alt="" width="44" height="44" /><span>朝夕<small>我们的记忆</small></span></div><div class="login-lock">${icon('lock')}<span>${preview ? '登录预览' : '我们的共同空间'}</span></div></header><h2 id="login-title">好久不见，欢迎回家</h2><p>${destination ? '登录后查看' + destination + '。' : '登录后，翻开属于我们的那一页。'}</p><form id="login-form"><label for="login-username">账号<input id="login-username" name="username" autocomplete="${preview ? 'off' : 'username'}" placeholder="输入你的账号" maxlength="64" autocapitalize="none" spellcheck="false" required ${preview ? 'disabled' : ''} /></label><label for="login-password">密码<input id="login-password" name="password" type="password" autocomplete="${preview ? 'off' : 'current-password'}" placeholder="输入你的密码" maxlength="256" required ${preview ? 'disabled' : ''} /></label><div class="login-verification"><div id="login-captcha"></div><p id="verification-status" role="status">${preview ? '正式登录服务尚未接通。' : '正在准备安全验证…'}</p><button type="button" id="verification-retry" class="text-button" hidden>重新加载验证</button></div><p class="form-error" role="alert"></p><button type="submit" class="primary" aria-describedby="verification-status" disabled>翻开我们的记忆${icon('arrow')}</button></form>${preview ? '<p class="login-preview-note">当前是 GitHub Pages 登录预览。私密空间待后端开通后启用，这里不会提交账号密码，也不会展示回忆。</p>' : `<p class="login-footnote">${icon('lock')}仅限受邀账号 · 不开放注册<br />本设备会保持登录，公用设备使用后请退出。</p>`}<div class="login-support"><details class="login-help"><summary>登录遇到问题？</summary><p>忘记密码时，请通过你们已有的联系渠道找管理员核实身份并重设密码。</p></details><button class="text-button login-updates" data-action="updates">系统更新信息</button></div></section><section class="login-story" aria-label="朝夕"><div class="login-story-copy"><p class="login-intro">留给两个人的地方</p><h1>把日子过成故事，<br>把我们写进朝夕。</h1><p>一顿晚饭，一次远行，<br>还有那些说不完的小事。<br>都值得好好记住。</p></div><p class="login-story-end">朝夕之间，都是我们。</p></section></div></main>`;
   if (!preview) {
     mountLoginPhotoStory();
     if (loginPending) {
@@ -1130,9 +1326,11 @@ function renderLogin() {
 }
 
 function renderReconnect(error = null) {
+  unmountPendingAttachments?.();
+  unmountFeedTop?.();
   loginVerification?.destroy(); loginVerification = null;
   loginCarousel?.destroy(); loginCarousel = null;
-  app.innerHTML = `<main class="boot"><img src="./assets/mark.svg" alt="" width="48" height="48" /><h1>${error ? '暂时未能连接' : '正在恢复登录…'}</h1><p>${error ? esc(error.message || '请检查网络后重新连接。') : '正在确认本设备的登录状态。'}</p>${error ? `<button class="secondary" data-action="${provider ? 'reconnect' : 'retry'}">重新连接</button>` : ''}</main>`;
+  app.innerHTML = `<main class="boot"><img src="./assets/mark.svg" alt="" width="48" height="48" /><h1>${error ? '暂时未能连接' : '正在恢复登录…'}</h1><p role="status">${error ? esc(error.message || '请检查网络后重新连接。') : '正在确认本设备的登录状态。'}</p>${error ? `<button class="secondary" data-action="${provider ? 'reconnect' : 'retry'}">重新连接</button>` : '<div class="boot-skeleton" aria-hidden="true"><span></span><span></span><span></span></div>'}</main>`;
   syncAssistant(true);
 }
 async function reconnect() {
@@ -1160,7 +1358,7 @@ try {
     if (CONFIG.mode === 'live') provider = (await import('./memos-provider.js')).createMemosProvider(CONFIG);
     else if (CONFIG.mode === 'supabase') {
       const client = await (await import('./supabase-client.js')).createBrowserSupabaseClient(CONFIG);
-      provider = (await import('./supabase-provider.js')).createSupabaseProvider({ ...CONFIG, client, onSessionChanged: ({ restore = true } = {}) => {
+      provider = (await import('./supabase-provider.js')).createSupabaseProvider({ ...CONFIG, client, deferMedia: true, onSessionChanged: ({ restore = true } = {}) => {
         recoveryEpoch++; reconnectAttempt = null;
         syncAssistant(true); clearDrafts(); closeModal(false); reconnectError = null; reconnectPending = restore;
         // Restore only after Auth verifies the new identity. Never keep the old
