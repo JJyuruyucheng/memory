@@ -239,7 +239,8 @@
     --glass-lift: none;
   }
   [data-ui-theme='glass'] :is(.mobile-header, .mobile-nav, .ui-theme-switch, .bgm-panel,
-    .tabby-chat, .entry-emoji-panel, .air-datepicker, .dialog::backdrop) {
+    .tabby-chat, .entry-emoji-panel, .air-datepicker),
+  [data-ui-theme='glass'] .dialog::backdrop {
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
   }
