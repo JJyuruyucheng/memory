@@ -1,0 +1,248 @@
+@import url('./glass-optics.css');
+
+.ui-theme-switch {
+  display: inline-flex;
+  align-items: center;
+  width: max-content;
+  max-width: 100%;
+  gap: 3px;
+  padding: 3px;
+  border: 1px solid var(--control);
+  border-radius: 999px;
+  background: var(--raised);
+  color: var(--text);
+}
+
+.ui-theme-switch > button {
+  min-height: 31px;
+  padding: 3px 13px;
+  border: 1px solid transparent;
+  border-radius: inherit;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.2;
+}
+
+.ui-theme-switch > button[aria-pressed='true'] {
+  border-color: var(--border);
+  background: var(--surface);
+  color: var(--primary);
+  font-weight: 650;
+}
+
+.ui-theme-switch > button:focus-visible { outline-offset: -2px; }
+.ui-theme-switch--sidebar { margin: 10px 8px 0; }
+.ui-theme-switch--login { display: flex; margin: 10px auto 0; }
+.ui-theme-switch--mobile { display: none; }
+
+@media (max-width: 760px) {
+  .mobile-nav { grid-template-columns: repeat(6, minmax(0, 1fr)); padding-inline: 8px; }
+  .mobile-nav .nav-link { padding-inline: 4px; }
+  .mobile-nav .mobile-compose { margin-inline: 0; }
+  .ui-theme-switch--mobile {
+    display: inline-flex;
+    width: min(100%, 52px);
+    padding: 0;
+    border-color: transparent;
+    border-radius: 13px;
+    background: transparent;
+  }
+  .ui-theme-switch--mobile > button {
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    padding: 3px 0;
+  }
+  .ui-theme-switch--mobile > button .icon {
+    width: 20px;
+    height: 20px;
+  }
+  .ui-theme-switch > button { min-height: 44px; }
+}
+
+:root[data-ui-theme='glass'] {
+  --ground: #e7eef3;
+  --surface: #f9fcfd;
+  --raised: #e2edf0;
+  --active: #dcebef;
+  --text: #192e3c;
+  --muted: #455e6c;
+  --faint: #506d7c;
+  --border: #afc3cd92;
+  --rule: #c4d4dc8c;
+  --control: #869eacb3;
+  --focus: #275f77;
+  --accent: #245c70;
+  --primary: #244e62;
+  --radius-card: 21px;
+  --radius-control: 12px;
+  --glass-sheet: #f8fcfdeb;
+  --glass-chrome: #edf6f8d6;
+  --glass-float: #f5fbf9e8;
+  --glass-optics-tint: #edf6f8b8;
+  --glass-edge: #ffffffee;
+  --glass-lift: 0 1px 2px #253e4d12, 0 13px 30px -22px #284c6696;
+  --glass-rim: inset 0 1px 0 var(--glass-edge), inset 0 -1px 0 #87acbc32;
+  --shadow-overlay: 0 22px 65px #183b5140;
+}
+
+/* The warm side of the background meets the cool edge where the calendar sits. */
+[data-ui-theme='glass'] body {
+  background-image:
+    radial-gradient(ellipse at 8% 2%, #fff4e3 0%, transparent 57%),
+    radial-gradient(ellipse at 91% 3%, #cddce9 0%, transparent 61%),
+    radial-gradient(ellipse at 94% 92%, #c9e0df 0%, transparent 66%),
+    linear-gradient(142deg, #f4f0ea, #e7eff3 54%, #d8e7ed);
+  background-attachment: fixed;
+}
+
+[data-ui-theme='glass'] :is(.sidebar, .mobile-header, .mobile-nav) {
+  background: var(--glass-chrome);
+  box-shadow: var(--glass-rim);
+}
+
+[data-ui-theme='glass'] .sidebar {
+  border-inline-end-color: var(--glass-edge);
+  background-image: linear-gradient(162deg, #fffbf04d, transparent 41%, #d3e8e66b);
+}
+
+[data-ui-theme='glass'] .page-heading h1 { color: #17354a; }
+[data-ui-theme='glass'] .mobile-header { border-bottom-color: var(--glass-edge); }
+[data-ui-theme='glass'] .mobile-nav { background: #f2f8faf0; }
+[data-ui-theme='glass'] .mode-note { background: var(--glass-chrome); color: var(--muted); }
+
+[data-ui-theme='glass'] :is(.nav-link, .primary, .secondary, .compact-search,
+  .segmented, .feed-date-trigger, .feed-filter-toggle, .mobile-nav .mobile-compose) {
+  border-radius: var(--radius-control);
+}
+
+[data-ui-theme='glass'] :is(.nav-link[aria-current], .nav-link.active,
+  .segmented button[aria-pressed='true'], .segmented button.active) {
+  background: linear-gradient(150deg, #fffefa, #dbedf3);
+  color: var(--primary);
+  box-shadow: var(--glass-rim), 0 0 0 1px #6b8ca728;
+}
+
+[data-ui-theme='glass'] :is(.primary, .mobile-compose) {
+  color: white;
+  background: linear-gradient(153deg, #406b81, #234957 80%);
+  box-shadow: inset 0 1px 0 #e6fbff63, inset 0 -1px 0 #152d3c77, 0 4px 12px #24485730;
+}
+
+[data-ui-theme='glass'] :is(.primary, .mobile-compose):not(:disabled):hover {
+  background: linear-gradient(153deg, #47778a, #254f62 80%);
+}
+
+[data-ui-theme='glass'] :is(.secondary, .compact-search, .feed-date-trigger,
+  .feed-filter-toggle, .feed-selects select, .tag-filter, .segmented, .ui-theme-switch) {
+  background-color: var(--glass-chrome);
+  box-shadow: var(--glass-rim);
+}
+
+[data-ui-theme='glass'] :is(.secondary, .feed-date-trigger, .tag-filter):not(:disabled):hover {
+  background-color: #f9feff;
+}
+
+[data-ui-theme='glass'] :is(.tag-filter[aria-pressed='true'], .feed-date-trigger[data-active],
+  .feed-filter-toggle[aria-expanded='true']) {
+  background-color: #d8eaf0;
+  border-color: var(--accent);
+  color: var(--primary);
+}
+
+[data-ui-theme='glass'] .ui-theme-switch > button[aria-pressed='true'] {
+  background: linear-gradient(145deg, #fff, #e3f0f2);
+  box-shadow: var(--glass-rim), 0 1px 5px #244d601f;
+}
+
+[data-ui-theme='glass'] .ui-theme-switch--mobile > button[aria-pressed='true'] {
+  background: transparent;
+  box-shadow: none;
+}
+
+/* These sheets carry text and data. The refracting surfaces sit above them. */
+[data-ui-theme='glass'] :is(.memory-card, .calendar-panel, .upcoming-panel, .stats-strip,
+  .stat-panel, .anniversary-card, .settings-board .settings-section,
+  .settings-actions, .member-list, .empty-state, .points-panel, .points-product,
+  .admin-report, .album-photo-wall .album-image-wrap) {
+  background-color: var(--surface);
+  box-shadow: var(--glass-rim), var(--glass-lift);
+}
+
+[data-ui-theme='glass'] :is(.right-rail .together-panel, .mobile-upcoming, .points-balance) {
+  background: linear-gradient(145deg, #fffcf1, #e2eef0 61%, #cfe4e9);
+  border: 1px solid var(--glass-edge);
+  box-shadow: var(--glass-rim), var(--glass-lift);
+}
+
+[data-ui-theme='glass'] .settings-board .settings-section .settings-actions {
+  background: transparent;
+  box-shadow: none;
+}
+
+[data-ui-theme='glass'] .login-page .login-layout {
+  background: var(--glass-sheet);
+  border-color: var(--glass-edge);
+  box-shadow: 0 24px 56px -26px #294f6a68, var(--glass-rim);
+}
+
+[data-ui-theme='glass'] .login-page .login-panel { background: var(--glass-sheet); }
+[data-ui-theme='glass'] .login-page .login-story { background: linear-gradient(138deg, #f6e8d7, #dae8ef 78%); }
+
+[data-ui-theme='glass'] :is(.dialog:not(.media-viewer):not(.lightbox),
+  .tabby-chat, .bgm-panel, .bgm-lyric-options, .entry-emoji-panel, .air-datepicker) {
+  background: var(--glass-float);
+  box-shadow: var(--glass-rim), var(--shadow-overlay);
+}
+
+[data-ui-theme='glass'] .bgm-panel { background: #f5fbf9b8; }
+
+[data-ui-theme='glass'] .dialog::backdrop { background: #142f4647; }
+[data-ui-theme='glass'] #toast { background: #23495c; }
+
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  [data-ui-theme='glass'] :is(.mobile-header, .ui-theme-switch,
+    .bgm-panel, .tabby-chat, .entry-emoji-panel, .air-datepicker) {
+    -webkit-backdrop-filter: blur(13px) saturate(1.22);
+    backdrop-filter: blur(13px) saturate(1.22);
+  }
+
+  [data-ui-theme='glass'] .dialog::backdrop {
+    -webkit-backdrop-filter: blur(5px);
+    backdrop-filter: blur(5px);
+  }
+}
+
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  [data-ui-theme='glass'] :is(.secondary, .feed-date-trigger, .ui-theme-switch > button):not(:disabled):hover {
+    box-shadow: var(--glass-rim), 0 3px 7px #335b621c;
+  }
+}
+
+/* Optics are an enhancement over these already readable surfaces. */
+[data-ui-theme='glass'] :is(.ui-theme-switch, .compact-search)[data-glass-optics] {
+  background-color: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+@media (prefers-reduced-transparency: reduce), (forced-colors: active) {
+  [data-ui-theme='glass'] body { background-image: none; }
+  [data-ui-theme='glass'] {
+    --glass-sheet: var(--surface);
+    --glass-chrome: var(--surface);
+    --glass-float: var(--surface);
+    --glass-rim: none;
+    --glass-lift: none;
+  }
+  [data-ui-theme='glass'] :is(.mobile-header, .mobile-nav, .ui-theme-switch, .bgm-panel,
+    .tabby-chat, .entry-emoji-panel, .air-datepicker, .dialog::backdrop) {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+  [data-ui-theme='glass'] .bgm-panel { background: var(--surface); }
+  [data-ui-theme='glass'] .mobile-nav { background: var(--surface); }
+}

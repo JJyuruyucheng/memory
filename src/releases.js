@@ -2,6 +2,14 @@
 // Earlier product releases were reconstructed from the actual Git history.
 export const releaseHistory = Object.freeze([
   {
+    number: 39, date: '2026-12-07', version: 'v0.21.0', title: '全站 Normal 与 Glass 外观',
+    changes: [
+      '桌面左下角、手机底部和登录页可以切换 Normal 与 Glass。Normal 是默认外观，当前设备记住选择。',
+      'Glass 为导航、筛选和浮层加入磨砂与高光，主题开关和桌面搜索在支持的浏览器中折射真实背景。正文和照片保留清晰的阅读表面。',
+      '主题即时切换，跟随系统的减少动态效果、减少透明度和高对比度设置。',
+    ],
+  },
+  {
     number: 38, date: '2026-12-04', version: 'v0.20.0', title: '登录、阅读与私有附件加载',
     changes: [
       '安全验证增加可操作的失败指引和等待较久时的手动重试，私有链接保留原登录目标。',

@@ -1,0 +1,47 @@
+@property --glass-light-x {
+  syntax: '<percentage>';
+  inherits: true;
+  initial-value: 28%;
+}
+@property --glass-light-y {
+  syntax: '<percentage>';
+  inherits: true;
+  initial-value: 0%;
+}
+
+.glass-optics-definitions { position: absolute; overflow: hidden; pointer-events: none; }
+.glass-optics-layer { display: none; }
+
+html[data-ui-theme=glass] [data-glass-optics] {
+  isolation: isolate;
+  background-color: transparent;
+  backdrop-filter: none;
+}
+html[data-ui-theme=glass] [data-glass-optics-local] { position: relative; }
+
+html[data-ui-theme=glass] [data-glass-optics] > .glass-optics-layer {
+  display: block;
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  pointer-events: none;
+  overflow: hidden;
+  background: var(--glass-optics-tint, rgba(247, 252, 247, .48));
+  box-shadow: inset 0 1px 2px rgba(255, 255, 255, .72), inset 0 -1px 1px rgba(58, 93, 74, .13);
+  backdrop-filter: var(--glass-optics-filter) blur(.55px) saturate(1.12);
+}
+.glass-optics-layer::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(ellipse 62% 68% at var(--glass-light-x, 28%) var(--glass-light-y, 0%), rgba(255, 255, 255, .41), transparent 77%);
+}
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  .glass-optics-layer {
+    transition: --glass-light-x 105ms ease-out, --glass-light-y 105ms ease-out;
+  }
+}
+@media (forced-colors: active), (prefers-reduced-transparency: reduce) {
+  html[data-ui-theme=glass] [data-glass-optics] > .glass-optics-layer { display: none; }
+}

@@ -31,9 +31,11 @@ import { mountBackgroundMusic } from './background-music.js';
 import { trackActiveUsage } from './active-usage.js';
 import { mountPointsUi } from './points-ui.js';
 import { mountPointsCheckin } from './points-checkin.js';
+import { mountGlassOptics } from './glass-optics.js';
 import { ALLOWED_FILE_TYPES, escapeHtml as esc, filterEntries, collectEntryTags, computeStats, relationshipDays, anniversariesInMonth, anniversaryInfo, dayKey } from './domain.js';
 
 const app = document.querySelector('#app');
+mountGlassOptics({ container: app });
 const modalRoot = document.querySelector('#modal-root');
 const assistantRoot = document.querySelector('#assistant-root');
 const musicRoot = document.querySelector('#bgm-root');
@@ -116,6 +118,17 @@ function navLink([id, symbol, label], section = null) {
   return `<a href="#${id}" class="nav-link${current ? ' active' : ''}"${current ? ` aria-current="${current}"` : ''}>${icon(symbol)}<span>${esc(label)}</span></a>`;
 }
 const pointsNavLink = () => navLink(['points', 'gift', '积分&商城']);
+
+function uiThemeSwitch(slot) {
+  const glass = document.documentElement.dataset.uiTheme === 'glass';
+  if (slot === 'mobile') {
+    return `<div class="ui-theme-switch ui-theme-switch--mobile"><button type="button" id="theme-mobile" data-ui-theme-toggle aria-label="Glass 外观" aria-pressed="${glass}">${icon('layers')}<span>${glass ? 'Glass' : 'Normal'}</span></button></div>`;
+  }
+  return `<div class="ui-theme-switch ui-theme-switch--${slot}" role="group" aria-label="界面主题">
+    <button type="button" id="theme-${slot}-normal" data-ui-theme-value="normal" aria-pressed="${!glass}">Normal</button>
+    <button type="button" id="theme-${slot}-glass" data-ui-theme-value="glass" aria-pressed="${glass}">Glass</button>
+  </div>`;
+}
 
 function clearPoints() {
   stopCheckin?.(); stopCheckin = null;
@@ -231,6 +244,7 @@ function render() {
       <div class="sidebar-bottom">${navLink(['us', 'settings', '我们与设置'])}${navLink(['trash', 'trash', '回收站'])}${current.role === 'admin' ? navLink(['admin', 'shield', '管理小屋']) : ''}
       ${pointsUi && current.role === 'admin' ? navLink(['shop-admin', 'gift', '商城管理']) : ''}
       <div class="account-row">${accountProfile}${CONFIG.mode === 'demo' ? `<label class="switch-view" title="切换示例视角">${icon('down')}<span class="sr-only">切换示例视角</span><select id="user-switch">${state.users.map(u => `<option value="${esc(u.id)}" ${u.id === current.id ? 'selected' : ''}>${esc(u.name)}${u.role === 'admin' ? '（管理员）' : ''}</option>`).join('')}</select></label>` : `<button class="icon-button" data-action="logout" aria-label="退出登录">${icon('logout')}</button>`}</div>
+      ${uiThemeSwitch('sidebar')}
       <div class="sidebar-utilities"><button class="credits-link" data-action="updates">系统更新信息</button><button class="credits-link" data-action="credits">关于朝夕与素材</button></div></div>
     </aside>
     <div class="workspace">
@@ -245,7 +259,7 @@ function render() {
       <main id="main-content" class="canvas" tabindex="-1">${content}</main>
       <footer class="page-footer"><button class="text-button" data-action="updates">系统更新信息 <span>${esc(releaseHistory[0]?.version || '')}</span></button>${footerNotice}</footer>
     </div>
-    <nav class="mobile-nav" aria-label="手机导航">${navLink(['timeline', 'book', '时光'], mobileFeedRoutes)}${navLink(['album', 'photo', '相册'])}<button class="mobile-compose" data-action="new" aria-label="记录这一刻">${icon('plus')}</button>${navLink(['stats', 'chart', '统计'])}${navLink(['us', 'settings', '我们'], mobileUsRoutes)}</nav>`;
+    <nav class="mobile-nav" aria-label="手机导航">${uiThemeSwitch('mobile')}${navLink(['timeline', 'book', '时光'], mobileFeedRoutes)}${navLink(['album', 'photo', '相册'])}<button class="mobile-compose" data-action="new" aria-label="记录这一刻">${icon('plus')}</button>${navLink(['stats', 'chart', '统计'])}${navLink(['us', 'settings', '我们'], mobileUsRoutes)}</nav>`;
   app.dataset.scrollView = scrollView;
   app.dataset.feedFilterKey = feedFilterKey;
   animatePageChange(app.querySelector('#main-content'), scrollView, identity);
@@ -1302,7 +1316,7 @@ function renderLogin() {
   loginVerification?.destroy(); loginVerification = null;
   loginCarousel?.destroy(); loginCarousel = null;
   if (CONFIG.mode === 'demo') {
-    app.innerHTML = `<main class="boot"><img src="./assets/mark.svg" alt="" width="48" height="48" /><h1>选一个示例视角</h1><p>这是本机演示，不需要密码。</p>${state.users.map(u => `<button class="secondary" data-action="resume-demo" data-value="${esc(u.id)}">${esc(u.name)}</button>`).join('')}</main>`;
+    app.innerHTML = `<main class="boot"><img src="./assets/mark.svg" alt="" width="48" height="48" /><h1>选一个示例视角</h1><p>这是本机演示，不需要密码。</p>${state.users.map(u => `<button class="secondary" data-action="resume-demo" data-value="${esc(u.id)}">${esc(u.name)}</button>`).join('')}${uiThemeSwitch('login')}</main>`;
     return;
   }
   const preview = CONFIG.mode === 'preview';
@@ -1310,7 +1324,7 @@ function renderLogin() {
     ? [['timeline', '时光线'], ['album', '我们的相册'], ['favorites', '我的收藏'], ['events', '重要时刻'], ['anniversaries', '纪念日']]
       .find(([id]) => id === route())?.[1]
     : '';
-  app.innerHTML = `<main class="login-page"><div class="login-layout"><section class="login-panel" aria-labelledby="login-title"><header class="login-panel-heading"><div class="login-brand" aria-label="朝夕，我们的记忆"><img src="./assets/mark.svg" alt="" width="44" height="44" /><span>朝夕<small>我们的记忆</small></span></div><div class="login-lock">${icon('lock')}<span>${preview ? '登录预览' : '我们的共同空间'}</span></div></header><h2 id="login-title">好久不见，欢迎回家</h2><p>${destination ? '登录后查看' + destination + '。' : '登录后，翻开属于我们的那一页。'}</p><form id="login-form"><label for="login-username">账号<input id="login-username" name="username" autocomplete="${preview ? 'off' : 'username'}" placeholder="输入你的账号" maxlength="64" autocapitalize="none" spellcheck="false" required ${preview ? 'disabled' : ''} /></label><label for="login-password">密码<input id="login-password" name="password" type="password" autocomplete="${preview ? 'off' : 'current-password'}" placeholder="输入你的密码" maxlength="256" required ${preview ? 'disabled' : ''} /></label><div class="login-verification"><div id="login-captcha"></div><p id="verification-status" role="status">${preview ? '正式登录服务尚未接通。' : '正在准备安全验证…'}</p><button type="button" id="verification-retry" class="text-button" hidden>重新加载验证</button></div><p class="form-error" role="alert"></p><button type="submit" class="primary" aria-describedby="verification-status" disabled>翻开我们的记忆${icon('arrow')}</button></form>${preview ? '<p class="login-preview-note">当前是 GitHub Pages 登录预览。私密空间待后端开通后启用，这里不会提交账号密码，也不会展示回忆。</p>' : `<p class="login-footnote">${icon('lock')}仅限受邀账号 · 不开放注册<br />本设备会保持登录，公用设备使用后请退出。</p>`}<div class="login-support"><details class="login-help"><summary>登录遇到问题？</summary><p>忘记密码时，请通过你们已有的联系渠道找管理员核实身份并重设密码。</p></details><button class="text-button login-updates" data-action="updates">系统更新信息</button></div></section><section class="login-story" aria-label="朝夕"><div class="login-story-copy"><p class="login-intro">留给两个人的地方</p><h1>把日子过成故事，<br>把我们写进朝夕。</h1><p>一顿晚饭，一次远行，<br>还有那些说不完的小事。<br>都值得好好记住。</p></div><p class="login-story-end">朝夕之间，都是我们。</p></section></div></main>`;
+  app.innerHTML = `<main class="login-page"><div class="login-layout"><section class="login-panel" aria-labelledby="login-title"><header class="login-panel-heading"><div class="login-brand" aria-label="朝夕，我们的记忆"><img src="./assets/mark.svg" alt="" width="44" height="44" /><span>朝夕<small>我们的记忆</small></span></div><div class="login-lock">${icon('lock')}<span>${preview ? '登录预览' : '我们的共同空间'}</span></div></header><h2 id="login-title">好久不见，欢迎回家</h2><p>${destination ? '登录后查看' + destination + '。' : '登录后，翻开属于我们的那一页。'}</p><form id="login-form"><label for="login-username">账号<input id="login-username" name="username" autocomplete="${preview ? 'off' : 'username'}" placeholder="输入你的账号" maxlength="64" autocapitalize="none" spellcheck="false" required ${preview ? 'disabled' : ''} /></label><label for="login-password">密码<input id="login-password" name="password" type="password" autocomplete="${preview ? 'off' : 'current-password'}" placeholder="输入你的密码" maxlength="256" required ${preview ? 'disabled' : ''} /></label><div class="login-verification"><div id="login-captcha"></div><p id="verification-status" role="status">${preview ? '正式登录服务尚未接通。' : '正在准备安全验证…'}</p><button type="button" id="verification-retry" class="text-button" hidden>重新加载验证</button></div><p class="form-error" role="alert"></p><button type="submit" class="primary" aria-describedby="verification-status" disabled>翻开我们的记忆${icon('arrow')}</button></form>${preview ? '<p class="login-preview-note">当前是 GitHub Pages 登录预览。私密空间待后端开通后启用，这里不会提交账号密码，也不会展示回忆。</p>' : `<p class="login-footnote">${icon('lock')}仅限受邀账号 · 不开放注册<br />本设备会保持登录，公用设备使用后请退出。</p>`}<div class="login-support">${uiThemeSwitch('login')}<details class="login-help"><summary>登录遇到问题？</summary><p>忘记密码时，请通过你们已有的联系渠道找管理员核实身份并重设密码。</p></details><button class="text-button login-updates" data-action="updates">系统更新信息</button></div></section><section class="login-story" aria-label="朝夕"><div class="login-story-copy"><p class="login-intro">留给两个人的地方</p><h1>把日子过成故事，<br>把我们写进朝夕。</h1><p>一顿晚饭，一次远行，<br>还有那些说不完的小事。<br>都值得好好记住。</p></div><p class="login-story-end">朝夕之间，都是我们。</p></section></div></main>`;
   if (!preview) {
     mountLoginPhotoStory();
     if (loginPending) {
@@ -1330,7 +1344,7 @@ function renderReconnect(error = null) {
   unmountFeedTop?.();
   loginVerification?.destroy(); loginVerification = null;
   loginCarousel?.destroy(); loginCarousel = null;
-  app.innerHTML = `<main class="boot"><img src="./assets/mark.svg" alt="" width="48" height="48" /><h1>${error ? '暂时未能连接' : '正在恢复登录…'}</h1><p role="status">${error ? esc(error.message || '请检查网络后重新连接。') : '正在确认本设备的登录状态。'}</p>${error ? `<button class="secondary" data-action="${provider ? 'reconnect' : 'retry'}">重新连接</button>` : '<div class="boot-skeleton" aria-hidden="true"><span></span><span></span><span></span></div>'}</main>`;
+  app.innerHTML = `<main class="boot"><img src="./assets/mark.svg" alt="" width="48" height="48" /><h1>${error ? '暂时未能连接' : '正在恢复登录…'}</h1><p role="status">${error ? esc(error.message || '请检查网络后重新连接。') : '正在确认本设备的登录状态。'}</p>${error ? `<button class="secondary" data-action="${provider ? 'reconnect' : 'retry'}">重新连接</button>` : '<div class="boot-skeleton" aria-hidden="true"><span></span><span></span><span></span></div>'}${uiThemeSwitch('login')}</main>`;
   syncAssistant(true);
 }
 async function reconnect() {
