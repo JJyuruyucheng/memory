@@ -49,6 +49,11 @@ export async function mountDatePickers(root = document) {
   try { Picker = await load(); } catch { return; } // Native controls remain usable if the local asset fails.
   for (const input of inputs) {
     if (!input.isConnected || input.dataset.pickerMounted || input.matches(':disabled')) continue;
+    const dialog = input.closest('dialog');
+    const host = document.createElement('div'); host.className = 'date-picker-host';
+    // A modal's entrance transform creates a containing block for fixed children.
+    if (dialog && typeof host.showPopover !== 'function') continue;
+    if (dialog) host.popover = 'manual';
     const kind = input.type, initial = parsePickerDate(input.value, kind);
     const display = document.createElement('input');
     display.type = 'text'; display.className = `${input.className} date-picker-input`; display.value = input.value.replace('T', ' ');
@@ -57,9 +62,7 @@ export async function mountDatePickers(root = document) {
     display.setAttribute('aria-label', input.getAttribute('aria-label') || input.closest('label')?.textContent.trim() || display.placeholder);
     display.setAttribute('aria-haspopup', 'dialog'); display.setAttribute('aria-expanded', 'false');
     input.type = 'hidden'; input.dataset.pickerMounted = kind; input.after(display);
-    // A host inside the modal keeps the picker in the dialog's top layer.
-    const host = document.createElement('div'); host.className = 'date-picker-host';
-    (input.closest('dialog') || document.body).append(host);
+    (dialog || document.body).append(host);
     const events = new AbortController(), { signal } = events;
     const viewport = window.visualViewport;
     let record, reposition;
@@ -79,15 +82,19 @@ export async function mountDatePickers(root = document) {
       minDate: input.min ? parsePickerDate(input.min, kind) : '', maxDate: input.max ? parsePickerDate(input.max, kind) : '',
       navTitles: { days: 'yyyy 年 MMMM', months: 'yyyy 年', years: 'yyyy1 — yyyy2' },
       buttons: [
-        { content: kind === 'datetime-local' ? '此刻' : kind === 'month' ? '本月' : '今天', onClick: dp => { dp.selectDate(currentDate()); dp.setViewDate(currentDate()); } },
+        { content: kind === 'datetime-local' ? '此刻' : kind === 'month' ? '本月' : '今天', onClick: dp => {
+          const now = currentDate();
+          dp.selectDate(now, { updateTime: true }); dp.setViewDate(now);
+        } },
         ...(!input.required ? ['clear'] : []),
-        { content: '确定', onClick: dp => { if (!dp.selectedDates.length) dp.selectDate(currentDate()); dp.hide(); display.blur(); } },
+        { content: '确定', onClick: dp => { if (!dp.selectedDates.length) dp.selectDate(currentDate(), { updateTime: true }); dp.hide(); display.blur(); } },
       ],
-      position({ $datepicker, $target, $pointer }) {
+      position({ $datepicker, $target, $pointer, done }) {
+        if (dialog && !host.matches(':popover-open')) host.showPopover();
         reposition = () => {
           const visible = viewport?.scale === 1 ? viewport : null;
           const height = visible?.height ?? innerHeight, edge = visible?.offsetTop ?? 0;
-          $datepicker.style.position = 'fixed';
+          $datepicker.style.position = 'absolute';
           $datepicker.toggleAttribute('data-compact', height < 480);
           $datepicker.style.maxHeight = `${height - 16}px`;
           $datepicker.style.maxWidth = `${innerWidth - 16}px`;
@@ -99,28 +106,42 @@ export async function mountDatePickers(root = document) {
           $pointer.style.display = 'none';
         };
         reposition();
+        if (dialog) return () => { host.hidePopover(); done(); };
       },
       onSelect: ({ date }) => write(date || null),
-      onShow: () => { for (const other of mounted) if (other !== record) other.picker.hide(); display.setAttribute('aria-expanded', 'true'); },
+      onShow: shown => {
+        if (shown) return;
+        for (const other of mounted) if (other !== record && other.picker.visible) other.picker.hide();
+        display.setAttribute('aria-expanded', 'true');
+        host.querySelector('input[name="hours"]')?.setAttribute('aria-label', '小时');
+        host.querySelector('input[name="minutes"]')?.setAttribute('aria-label', '分钟');
+      },
       onHide: () => display.setAttribute('aria-expanded', 'false'),
     });
     const followViewport = () => { if (picker.visible) reposition?.(); };
+    window.addEventListener('resize', followViewport, { signal });
     viewport?.addEventListener('resize', followViewport, { signal });
     viewport?.addEventListener('scroll', followViewport, { signal });
+    dialog?.addEventListener('scroll', event => { if (event.target.contains(display)) followViewport(); }, { signal, capture: true });
     display.addEventListener('change', event => {
       if (!event.isTrusted) return;
       // The library fires change itself; genuine edits are parsed strictly as local time.
       const date = parsePickerDate(display.value, kind);
-      if (!date && display.value) { input.value = ''; display.setCustomValidity('请按示例填写有效日期，如 2026-11-16。'); return; }
-      if (date) picker.selectDate(date, { silent: true }); else picker.clear({ silent: true });
+      if (!date && display.value) {
+        const example = kind === 'datetime-local' ? '2026-11-16 18:30' : kind === 'month' ? '2026-11' : '2026-11-16';
+        input.value = ''; display.setCustomValidity(`请按 ${example} 的格式填写。`); return;
+      }
+      if (date) picker.selectDate(date, { silent: true, updateTime: true }); else picker.clear({ silent: true });
       write(date);
     }, { signal });
-    display.addEventListener('keydown', event => {
+    const dismiss = event => {
       if (event.key !== 'Escape' || !picker.visible) return;
       event.preventDefault();
       event.stopImmediatePropagation();
       picker.hide();
-    }, { signal, capture: true });
+    };
+    display.addEventListener('keydown', dismiss, { signal, capture: true });
+    host.addEventListener('keydown', dismiss, { signal, capture: true });
     record = { input, display, picker, host, events }; mounted.add(record);
   }
 }

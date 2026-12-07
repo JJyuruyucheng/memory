@@ -2,6 +2,13 @@
 // Earlier product releases were reconstructed from the actual Git history.
 export const releaseHistory = Object.freeze([
   {
+    number: 40, date: '2026-12-07', version: 'v0.21.1', title: '留言弹窗与发生时间',
+    changes: [
+      '留言弹窗随内容展开。长文字会换行，屏幕放不下时仍可滑动阅读，窗口边缘不再显示滚动条。',
+      '新建记录默认选中当前北京时间，修复日历、小时和分钟的选择与手动输入。主动选过的时间会随草稿保留。',
+    ],
+  },
+  {
     number: 39, date: '2026-12-07', version: 'v0.21.0', title: '全站 Normal 与 Glass 外观',
     changes: [
       '桌面左下角、手机底部和登录页可以切换 Normal 与 Glass。Normal 是默认外观，当前设备记住选择。',

@@ -90,7 +90,7 @@ function toast(message, error = false) {
 }
 function dateTimeInput(value) {
   const date = new Date(value || Date.now());
-  return new Intl.DateTimeFormat('sv-SE', { timeZone: CONFIG.timeZone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }).format(date).replace(' ', 'T');
+  return new Intl.DateTimeFormat('sv-SE', { timeZone: CONFIG.timeZone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(date).replace(' ', 'T');
 }
 function filtered() {
   const view = route();
@@ -696,10 +696,21 @@ function showMobileSearch(button) {
     closeModal();
   });
 }
+function hasDraftContent(draft) {
+  return Boolean(draft.title?.trim() || draft.content?.trim() || draft.tags?.length || draft.tagText?.trim()
+    || draft.mood || (draft.type && draft.type !== 'note'));
+}
+
 function openEditor(entry) {
   let draft = {};
   if (!entry) { try { draft = JSON.parse(sessionStorage.getItem(`memory-draft:${CONFIG.mode}:${state.currentUser.id}`) || '{}'); } catch {} }
-  const data = entry || { ...draft, occurredAt: draft.occurredAt || new Date().toISOString() };
+  // Older versions also wrote the untouched time on close. Only restore it
+  // from an actual old draft or when this editor recorded an intentional time.
+  const draftHasContent = hasDraftContent(draft);
+  const savedTime = (draftHasContent || draft.preserveOccurredAt) && Number.isFinite(Date.parse(draft.occurredAt))
+    ? draft.occurredAt : null;
+  const timeInput = dateTimeInput(entry?.occurredAt || savedTime);
+  const data = entry || draft;
   const author = entry ? user(entry.authorId) : state.currentUser;
   const suggestions = collectEntryTags(state.entries, state.currentUser);
   openDialog(`<form id="entry-form" data-original-type="${esc(entry?.type || '')}"><header class="editor-header"><div><h2>${entry ? '再添一点细节' : '今天，也值得记住'}</h2></div><div class="editor-who">${avatar(author, true)}<div><span>${esc(author.name)}</span><span id="entry-visibility">${icon('lock')}${visibilityLabel(data.type)}</span></div></div></header>
@@ -708,11 +719,14 @@ function openEditor(entry) {
     <div class="editor-content"><div class="editor-body-heading"><label for="entry-content">正文</label>${entryEmojiMarkup()}</div><div class="editor-body-field">
       <textarea id="entry-content" name="content" rows="2" placeholder="写下想记住的事" maxlength="20000">${esc(data.content || '')}</textarea>
       <button type="button" class="body-resize" aria-label="调整正文高度，可拖动或按上下方向键"></button></div></div></div>
-    <div class="editor-side"><div class="form-two"><label>记录类型<select name="type"><option value="note" ${!['event', 'whisper'].includes(data.type) ? 'selected' : ''}>日常随记</option><option value="event" ${data.type === 'event' ? 'selected' : ''}>重要事件</option><option value="whisper" ${data.type === 'whisper' ? 'selected' : ''}>悄悄话</option></select></label><label>发生在<input name="occurredAt" type="datetime-local" value="${dateTimeInput(data.occurredAt)}" required /></label></div>
+    <div class="editor-side"><div class="form-two"><label>记录类型<select name="type"><option value="note" ${!['event', 'whisper'].includes(data.type) ? 'selected' : ''}>日常随记</option><option value="event" ${data.type === 'event' ? 'selected' : ''}>重要事件</option><option value="whisper" ${data.type === 'whisper' ? 'selected' : ''}>悄悄话</option></select></label><label>发生在<input name="occurredAt" type="datetime-local" value="${timeInput}" required /></label></div>
     <fieldset class="mood-options"><legend>心情</legend>${['happy', 'neutral', 'sad'].map(m => `<label class="mood-option mood-${m}"><input type="radio" name="mood" value="${m}" ${data.mood === m ? 'checked' : ''} />${icon(moodIcons[m])}<span>${moodNames[m]}</span>${icon('check', 'mood-check')}</label>`).join('')}<label class="mood-option no-mood"><input type="radio" name="mood" value="" ${!data.mood ? 'checked' : ''} /><span>未填写</span>${icon('check', 'mood-check')}</label></fieldset>
     <section class="editor-attachments" aria-label="照片与视频"><label class="upload-control editor-dropzone">${icon('photo')}<span>添加照片或视频</span><small>也可拖入文件</small><input id="media-input" type="file" accept="image/*,video/*" aria-describedby="editor-upload-limits" multiple /></label><small class="upload-hint" id="editor-upload-limits">最多 9 张图片 · 10 个附件 · 单个 ${CONFIG.mode === 'supabase' ? '50 MB' : '50 MiB'}</small><p id="editor-upload-error" class="form-error" role="alert"></p><div id="editor-previews" class="editor-previews"></div></section></div></div>
     ${entryTagsMarkup(suggestions)}</div>
-    <div class="editor-actions"><p id="form-error" class="form-error" role="alert"></p><div class="dialog-footer"><div>${entry && canEdit(entry) ? `<button type="button" class="text-button danger delete-entry" data-action="delete" data-id="${esc(entry.id)}">移到回收站</button>` : ''}<span id="draft-status" role="status">${!entry && (draft.content || draft.title || draft.tags?.length || draft.tagText) ? '已恢复草稿' : ''}</span></div><button type="submit" class="primary">${icon('check')}${entry ? '保存修改' : '收好这一刻'}</button></div></div></form>`, 'editor-dialog');
+    <div class="editor-actions"><p id="form-error" class="form-error" role="alert"></p><div class="dialog-footer"><div>${entry && canEdit(entry) ? `<button type="button" class="text-button danger delete-entry" data-action="delete" data-id="${esc(entry.id)}">移到回收站</button>` : ''}<span id="draft-status" role="status">${!entry && (draftHasContent || savedTime) ? '已恢复草稿' : ''}</span></div><button type="submit" class="primary">${icon('check')}${entry ? '保存修改' : '收好这一刻'}</button></div></div></form>`, 'editor-dialog');
+  const form = modalRoot.querySelector('#entry-form');
+  form.dataset.initialOccurredAt = timeInput;
+  form.toggleAttribute('data-preserve-occurred-at', Boolean(savedTime));
   editorId = entry?.id || null;
   editorRequestId = !entry && CONFIG.mode === 'supabase' ? draft.requestId || crypto.randomUUID() : null;
   editorTags = mountEntryTags(modalRoot.querySelector('.editor-tags'), { tags: data.tags, tagText: draft.tagText, onChange: scheduleDraft });
@@ -789,10 +803,11 @@ function showDetail(id, commentId, { focusHeading = false } = {}) {
       <p>${esc(comment.content)}</p><div class="comment-actions"><time datetime="${esc(comment.createdAt)}">${dateLabel(comment.createdAt, true, true)}</time>
       ${shared && comment.authorId !== state.currentUser.id ? `<button type="button" class="text-button" data-action="reply-comment" data-id="${esc(comment.id)}">回复</button>` : ''}</div></div></div>`;
   }).join('');
-  openDialog(`<h2${focusHeading ? ' tabindex="-1" autofocus' : ''}>${esc(entry.title || (entry.type === 'whisper' ? '给自己的一页' : '日常的一页'))}</h2><p class="dialog-description">${esc(user(entry.authorId).name)} · ${dateLabel(entry.occurredAt, true, true)}${entry.type === 'whisper' ? ' · 仅作者和管理员可见' : ''}</p><p class="detail-body">${renderEntryText(entry.title, entry.content)}</p>
+  openDialog(`<div class="detail-scroll" role="region" aria-label="回忆详情和留言" tabindex="0">
+    <h2${focusHeading ? ' tabindex="-1" autofocus' : ''}>${esc(entry.title || (entry.type === 'whisper' ? '给自己的一页' : '日常的一页'))}</h2><p class="dialog-description">${esc(user(entry.authorId).name)} · ${dateLabel(entry.occurredAt, true, true)}${entry.type === 'whisper' ? ' · 仅作者和管理员可见' : ''}</p><p class="detail-body">${renderEntryText(entry.title, entry.content)}</p>
     ${comments.length ? `<section class="comments" aria-label="留言">${commentsMarkup}</section>` : ''}
     <form id="comment-form" data-id="${esc(id)}"><div class="comment-reply-target" hidden><span></span><button type="button" class="text-button" data-action="cancel-comment-reply">取消回复</button></div>
-    <label class="sr-only" for="comment-content">留言内容</label><textarea id="comment-content" name="content" rows="2" maxlength="2000" required placeholder="看到这段回忆，想起了什么？"></textarea><button class="primary" type="submit">留在这一页</button><p class="form-error" role="alert"></p></form>`, 'detail-dialog');
+    <label class="sr-only" for="comment-content">留言内容</label><textarea id="comment-content" name="content" rows="2" maxlength="2000" required placeholder="看到这段回忆，想起了什么？"></textarea><button class="primary" type="submit">留在这一页</button><p class="form-error" role="alert"></p></form></div>`, 'detail-dialog');
   const dialog = modalRoot.querySelector('.detail-dialog');
   if (!dialog) return;
   if (!entry.deletedAt && entry.type !== 'whisper') dialog.dataset.assistantArticle = entry.id;
@@ -1130,15 +1145,27 @@ document.addEventListener('click', async event => {
 });
 
 function clearDrafts() { try { Object.keys(sessionStorage).filter(k => k.startsWith('memory-draft:')).forEach(k => sessionStorage.removeItem(k)); } catch {} }
-function persistDraft() {
+function persistDraft({ submitting = false } = {}) {
   try {
     const form = document.querySelector('#entry-form');
     if (!form || !editorTags || editorId || !state.currentUser) return;
     const data = Object.fromEntries(new FormData(form));
-    data.occurredAt += ':00+08:00';
-    if (editorRequestId) data.requestId = editorRequestId;
     Object.assign(data, editorTags.draft());
-    sessionStorage.setItem(`memory-draft:${CONFIG.mode}:${state.currentUser.id}`, JSON.stringify(data));
+    // An attempted submission must retry with the exact original time.
+    const keepTime = data.occurredAt && (submitting || form.hasAttribute('data-preserve-occurred-at')
+      || data.occurredAt !== form.dataset.initialOccurredAt);
+    if (keepTime) {
+      data.occurredAt += ':00+08:00';
+      data.preserveOccurredAt = true;
+      form.setAttribute('data-preserve-occurred-at', '');
+    } else delete data.occurredAt;
+    const key = `memory-draft:${CONFIG.mode}:${state.currentUser.id}`;
+    if (!keepTime && !hasDraftContent(data)) {
+      sessionStorage.removeItem(key);
+      return;
+    }
+    if (editorRequestId) data.requestId = editorRequestId;
+    sessionStorage.setItem(key, JSON.stringify(data));
     const status = document.querySelector('#draft-status');
     if (status) status.textContent = '草稿已保存';
   } catch {}
@@ -1201,7 +1228,7 @@ document.addEventListener('submit', async event => {
       const mediaOrder = editorAttachments.map(item => item.kind === 'media' ? { id: item.media.id } : { fileIndex: fileIndex++ });
       const locked = [...form.closest('dialog').querySelectorAll('.editor-layout, .editor-tags, .delete-entry, .dialog-close')].filter(element => !element.inert);
       const draftStatus = form.querySelector('#draft-status'), previousLabel = submit.innerHTML;
-      clearTimeout(draftTimer); persistDraft();
+      clearTimeout(draftTimer); persistDraft({ submitting: true });
       const previousStatus = draftStatus.textContent;
       form.dataset.saving = '';
       locked.forEach(element => { element.inert = true; });

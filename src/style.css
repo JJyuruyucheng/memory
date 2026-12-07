@@ -528,6 +528,31 @@
 }
 #comment-form { margin-top: 22px; }
 #comment-form > textarea { display: block; width: 100%; min-height: 100px; padding: 10px 12px; border: 1px solid var(--control); border-radius: 8px; background: var(--surface); color: var(--text); font-size: 14px; line-height: 1.8; resize: vertical; }
+.dialog.detail-dialog {
+  width: min(620px, calc(100% - 24px));
+  max-width: none;
+  max-height: none;
+  padding: 0;
+  overflow: clip;
+}
+.detail-scroll {
+  position: relative;
+  max-height: calc(100dvh - 24px);
+  padding: 34px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+  scrollbar-width: none;
+}
+.detail-scroll::-webkit-scrollbar { display: none; }
+.detail-scroll:focus-visible { outline-offset: -3px; }
+.detail-scroll .comment-row > div:last-child { min-width: 0; }
+.detail-scroll .comment-actions { flex-wrap: wrap; }
+.detail-scroll .comment-reply-target > button { flex: none; }
+@media (max-width: 760px) {
+  .detail-scroll { padding: 24px 18px; }
+  .detail-scroll #comment-content { font-size: 16px; }
+}
 @media (min-width: 1001px) {
   body.has-feed-layout { overflow: hidden; }
   .has-feed-layout .workspace { height: 100dvh; display: flex; flex-direction: column; }
