@@ -2,6 +2,12 @@
 // Earlier product releases were reconstructed from the actual Git history.
 export const releaseHistory = Object.freeze([
   {
+    number: 41, date: '2026-12-08', version: 'v0.21.2', title: 'Glass 成为默认外观',
+    changes: [
+      '没有保存过外观偏好的设备默认使用 Glass。已保存的 Normal 或 Glass 选择会继续生效。',
+    ],
+  },
+  {
     number: 40, date: '2026-12-07', version: 'v0.21.1', title: '留言弹窗与发生时间',
     changes: [
       '留言弹窗随内容展开。长文字会换行，屏幕放不下时仍可滑动阅读，窗口边缘不再显示滚动条。',

@@ -3,10 +3,9 @@
   const storageKey = 'memory.ui.theme';
   const root = document.documentElement;
   try {
-    root.dataset.uiTheme = localStorage.getItem(storageKey) === 'glass' ? 'glass' : 'normal';
-  } catch {
-    root.dataset.uiTheme = 'normal';
-  }
+    const savedTheme = localStorage.getItem(storageKey);
+    if (savedTheme === 'normal' || savedTheme === 'glass') root.dataset.uiTheme = savedTheme;
+  } catch { /* Use the default declared in the page. */ }
 
   document.addEventListener('click', event => {
     const button = event.target.closest?.('.ui-theme-switch button');
